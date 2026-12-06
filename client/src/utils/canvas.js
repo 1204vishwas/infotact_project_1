@@ -176,25 +176,122 @@ export function createCanvasNode(type, defaults = {}, position = { x: 100, y: 10
   };
 }
 
+function toRoundedCoord(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  return Math.round(n) || 0;
+}
+
+function toFiniteNumber(value, fallback = 0) {
+  const n = Number(value);
+  return Number.isFinite(n) ? (n || 0) : fallback;
+}
+
+function sanitizeJsonValue(value, seen = new WeakSet()) {
+  if (value === null) return null;
+
+  const t = typeof value;
+  if (t === 'string' || t === 'boolean') return value;
+  if (t === 'number') return Number.isFinite(value) ? (value || 0) : null;
+  if (t === 'bigint') return value.toString();
+  if (t === 'undefined' || t === 'function' || t === 'symbol') return undefined;
+
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value.toISOString();
+  }
+
+  if (seen.has(value)) return undefined;
+  seen.add(value);
+
+  try {
+    if (Array.isArray(value)) {
+      return value.map((item) => {
+        const sanitized = sanitizeJsonValue(item, seen);
+        return sanitized === undefined ? null : sanitized;
+      });
+    }
+
+    const out = {};
+    for (const [key, entry] of Object.entries(value)) {
+      const sanitized = sanitizeJsonValue(entry, seen);
+      if (sanitized !== undefined) {
+        out[key] = sanitized;
+      }
+    }
+    return out;
+  } finally {
+    seen.delete(value);
+  }
+}
+
+function sanitizeJsonObject(value, extraSeen = []) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const seen = new WeakSet();
+  for (const item of extraSeen) {
+    if (item && typeof item === 'object') seen.add(item);
+  }
+  const sanitized = sanitizeJsonValue(value, seen);
+  return sanitized && typeof sanitized === 'object' && !Array.isArray(sanitized) ? sanitized : {};
+}
+
 export function serializeGraph(nodes = [], edges = [], metadata = {}) {
+  const safeNodes = Array.isArray(nodes) ? nodes : [];
+  const safeEdges = Array.isArray(edges) ? edges : [];
+  const safeMetadata = sanitizeJsonObject(metadata);
+  const {
+    nodes: _ignoredNodes,
+    edges: _ignoredEdges,
+    version: _ignoredVersion,
+    viewport: rawViewport,
+    ...restMetadata
+  } = safeMetadata;
+
+  const viewport =
+    rawViewport && typeof rawViewport === 'object' && !Array.isArray(rawViewport)
+      ? {
+          x: toFiniteNumber(rawViewport.x, 0),
+          y: toFiniteNumber(rawViewport.y, 0),
+          zoom: toFiniteNumber(rawViewport.zoom, 1),
+        }
+      : undefined;
+
   return {
     version: 2,
     exportedAt: new Date().toISOString(),
-    ...metadata,
-    nodes: nodes.map(({ id, type, position, data }) => ({
-      id,
-      type,
-      position: { x: Math.round(position.x), y: Math.round(position.y) },
-      data: { ...data },
-    })),
-    edges: edges.map(({ id, source, target, sourceHandle, targetHandle, type }) => ({
-      id,
-      source,
-      target,
-      sourceHandle: sourceHandle ?? null,
-      targetHandle: targetHandle ?? null,
-      type: type ?? 'smoothstep',
-    })),
+    ...restMetadata,
+    ...(viewport ? { viewport } : {}),
+    nodes: safeNodes.map((node, index) => {
+      const id = node?.id != null && String(node.id).trim() !== '' ? String(node.id).trim() : `node-${index}`;
+      const type = String(node?.type ?? '').trim();
+      return {
+        id,
+        type,
+        position: {
+          x: toRoundedCoord(node?.position?.x),
+          y: toRoundedCoord(node?.position?.y),
+        },
+        data: sanitizeJsonObject(node?.data, node ? [node] : []),
+      };
+    }),
+    edges: safeEdges.map((edge, index) => {
+      const source = String(edge?.source ?? '').trim();
+      const target = String(edge?.target ?? '').trim();
+      const id =
+        edge?.id != null && String(edge.id).trim() !== ''
+          ? String(edge.id).trim()
+          : `e-${source || 's'}-${target || 't'}-${index}`;
+      const edgeData = sanitizeJsonObject(edge?.data, edge ? [edge] : []);
+      return {
+        id,
+        source,
+        target,
+        sourceHandle: edge?.sourceHandle != null && String(edge.sourceHandle) !== '' ? String(edge.sourceHandle) : null,
+        targetHandle: edge?.targetHandle != null && String(edge.targetHandle) !== '' ? String(edge.targetHandle) : null,
+        type: edge?.type ? String(edge.type) : 'smoothstep',
+        ...(edge?.animated !== undefined ? { animated: Boolean(edge.animated) } : {}),
+        ...(Object.keys(edgeData).length > 0 ? { data: edgeData } : {}),
+      };
+    }),
   };
 }
 

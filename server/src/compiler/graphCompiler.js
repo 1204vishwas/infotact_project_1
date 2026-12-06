@@ -579,7 +579,7 @@ export function buildActionHandler(node, actionsSubject, errors$ = null) {
         if (key === 'value') return Number(evt.value).toFixed(2);
         if (key === 'deviceId') return evt.deviceId ?? 'unknown';
         if (key === 'metric') return evt.metric ?? 'unknown';
-        if (key === 'threshold') return node.data?.threshold ?? '';
+        if (key === 'threshold') return node.data?.threshold ?? evt.meta?.threshold?.threshold ?? '';
         return evt[key] !== undefined ? String(evt[key]) : match;
       });
 
