@@ -546,9 +546,14 @@ function CanvasFlowInner() {
     setOutputTab('output');
   };
 
-  const buildGraph = () => serializeGraph(nodes, edges);
+  const buildGraph = () =>
+    serializeGraph(nodes, edges, {
+      ...(graphName.trim() ? { name: graphName.trim() } : {}),
+      ...(reactFlowInstance?.getViewport ? { viewport: reactFlowInstance.getViewport() } : {}),
+    });
 
   const serializeGraphAction = () => {
+    setCompileResult(null);
     setSerialized(JSON.stringify(buildGraph(), null, 2));
     setOutputTab('output');
   };
@@ -732,10 +737,15 @@ function CanvasFlowInner() {
         sourceHandle: edge.sourceHandle ?? null,
         targetHandle: edge.targetHandle ?? null,
         type: edge.type || 'smoothstep',
+        ...(edge.animated !== undefined ? { animated: Boolean(edge.animated) } : {}),
+        ...(edge.data && typeof edge.data === 'object' ? { data: edge.data } : {}),
       }));
 
       setNodes(nextNodes);
       setEdges(nextEdges);
+      if (item.graph.viewport && reactFlowInstance?.setViewport) {
+        reactFlowInstance.setViewport(item.graph.viewport);
+      }
       setSelectedNodeId(null);
       setLoadedGraphId(String(item._id));
       if (item.name) setGraphName(item.name);
