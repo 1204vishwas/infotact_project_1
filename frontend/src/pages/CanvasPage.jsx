@@ -381,7 +381,9 @@ function CanvasFlowInner() {
     telemetry,
     ruleStatus,
     lastError,
+    lastAck,
     clearAlerts,
+    sendTelemetry,
     wsUrl,
   } = useRealtime(token);
 
@@ -437,6 +439,12 @@ function CanvasFlowInner() {
   useEffect(() => {
     if (ruleStatus) setServerRuleStatus(ruleStatus);
   }, [ruleStatus]);
+
+  useEffect(() => {
+    if (lastAck) {
+      setCompileResult({ ok: true, status: 200, path: 'ws:/ws (telemetry.ack)', result: lastAck });
+    }
+  }, [lastAck]);
 
   const request = async (path, options = {}) => {
     const res = await authFetch(path, options);
@@ -654,14 +662,14 @@ function CanvasFlowInner() {
     }
   };
 
-  const sendTestTelemetry = async () => {
+  const buildTestTelemetryPoints = () => {
     const source = nodes.find((n) => n.type === 'dataSource');
     const deviceId = String(source?.data?.deviceId || 'turbine-01');
     const metric = String(source?.data?.metric || 'temperature');
     const unit = String(source?.data?.unit || 'C');
     const values = [72, 78, 82, 85, 90, 95, 99];
     const now = Date.now();
-    const points = values.map((value, index) => ({
+    return values.map((value, index) => ({
       deviceId,
       metric,
       value,
@@ -669,6 +677,10 @@ function CanvasFlowInner() {
       timestamp: new Date(now - (values.length - index) * 1000).toISOString(),
       source: 'canvas-test',
     }));
+  };
+
+  const sendTestTelemetry = async () => {
+    const points = buildTestTelemetryPoints();
 
     setBusy(true);
     setOutputTab('telemetry');
@@ -683,6 +695,21 @@ function CanvasFlowInner() {
       setCompileResult({ ok: false, status: 0, path: '/api/telemetry/ingest', result: { error: 'Request failed', detail: error.message, apiBase: API_BASE } });
     } finally {
       setBusy(false);
+    }
+  };
+
+  const sendWsTestTelemetry = () => {
+    const points = buildTestTelemetryPoints().map((point) => ({ ...point, source: 'canvas-ws' }));
+    setOutputTab('telemetry');
+    const sent = sendTelemetry(points);
+    if (!sent) {
+      setCompileResult({
+        ok: false,
+        status: 0,
+        path: 'ws:/ws (telemetry)',
+        result: { error: 'WebSocket is not connected. Sign in with a backend session to stream over WS.' },
+      });
+      setOutputTab('output');
     }
   };
 
@@ -826,6 +853,13 @@ function CanvasFlowInner() {
             <button className="danger" onClick={() => deactivateGraph(null)} disabled={busy}>Stop All</button>
           )}
           <button onClick={sendTestTelemetry} disabled={busy}>Push Test Telemetry</button>
+          <button
+            onClick={sendWsTestTelemetry}
+            disabled={busy || liveStatus !== 'live'}
+            title={liveStatus === 'live' ? 'Stream test telemetry directly over WebSocket into RxJS pipelines' : 'WebSocket must be live to stream over WS'}
+          >
+            Push via WS
+          </button>
           <button onClick={serializeGraphAction}>Serialize</button>
         </div>
       </header>

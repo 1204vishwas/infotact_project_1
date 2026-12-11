@@ -14,6 +14,7 @@ import { eventBus } from './services/eventBus.js';
 import { ruleEngine } from './services/ruleEngine.js';
 import { initAlertService } from './services/alertService.js';
 import { verifyToken } from './services/authService.js';
+import { evaluateLiveTelemetry } from './services/telemetryProcessor.js';
 
 const app = express();
 
@@ -53,6 +54,10 @@ const server = http.createServer(app);
 const hub = createTelemetryHub(server, {
   getStatus: () => ruleEngine.getStatus(),
   verifyToken,
+  onTelemetry: (points) => evaluateLiveTelemetry(points, {
+    defaultSource: 'websocket',
+    transport: 'websocket',
+  }),
 });
 
 initAlertService();

@@ -1,25 +1,63 @@
 import { randomUUID } from 'node:crypto';
+import { Subject } from 'rxjs';
 import { WebSocketServer, WebSocket } from 'ws';
 
+const TELEMETRY_MESSAGE_TYPES = new Set(['telemetry', 'telemetry.ingest', 'telemetry.batch']);
+
+function extractTelemetryPayload(message) {
+  if (Array.isArray(message)) {
+    return { isTelemetry: true, points: message, requestId: null };
+  }
+  if (!message || typeof message !== 'object') {
+    return { isTelemetry: false, points: [], requestId: null };
+  }
+
+  const type = typeof message.type === 'string' ? message.type.trim() : '';
+  const requestId = message.requestId ?? message.id ?? null;
+
+  if (TELEMETRY_MESSAGE_TYPES.has(type)) {
+    const candidate =
+      message.payload?.points ??
+      message.points ??
+      message.payload ??
+      message.data;
+    const points = Array.isArray(candidate)
+      ? candidate
+      : (candidate && typeof candidate === 'object' ? [candidate] : []);
+    return { isTelemetry: true, points, requestId };
+  }
+
+  // Also accept raw telemetry points without an explicit envelope `type`.
+  if (!type && ('deviceId' in message || 'metadata' in message) && 'value' in message) {
+    return { isTelemetry: true, points: [message], requestId };
+  }
+
+  return { isTelemetry: false, points: [], requestId };
+}
+
 /**
- * Minimal WebSocket fan-out hub mounted on the same HTTP server as Express.
- * Clients authenticate with `?token=<jwt>` and receive telemetry batches,
- * their own persisted alerts, and global rule status changes.
+ * Minimal WebSocket fan-out and ingestion hub mounted on the same HTTP server as Express.
+ * Clients authenticate with `?token=<jwt>`, stream incoming telemetry into the
+ * rule engine, and receive telemetry batches, their own persisted alerts, and
+ * global rule status changes.
  */
 export function createTelemetryHub(server, {
   path = '/ws',
   getStatus = () => null,
   verifyToken = null,
+  onTelemetry = null,
+  maxPayload = 1024 * 1024,
 } = {}) {
   const wss = new WebSocketServer({
     server,
     path,
     perMessageDeflate: false,
-    maxPayload: 64 * 1024,
+    maxPayload,
     clientTracking: false,
   });
 
   const clients = new Map();
+  const telemetry$ = new Subject();
   let closed = false;
 
   const send = (socket, message) => {
@@ -81,7 +119,7 @@ export function createTelemetryHub(server, {
       if (meta) meta.alive = true;
     });
 
-    socket.on('message', (raw) => {
+    socket.on('message', async (raw) => {
       let message;
       try {
         message = JSON.parse(raw.toString());
@@ -92,7 +130,67 @@ export function createTelemetryHub(server, {
 
       if (message?.type === 'ping') {
         send(socket, { type: 'pong', payload: { serverTime: new Date().toISOString() } });
+        return;
       }
+
+      const extracted = extractTelemetryPayload(message);
+      if (!extracted.isTelemetry) return;
+
+      const { points, requestId } = extracted;
+      if (points.length === 0) {
+        send(socket, {
+          type: 'error',
+          payload: { error: 'Telemetry payload is empty', status: 400 },
+          ...(requestId != null ? { requestId } : {}),
+        });
+        return;
+      }
+
+      if (onTelemetry) {
+        try {
+          const result = await onTelemetry(points, { clientId, user, socket, message });
+          if (result && result.ok === false) {
+            send(socket, {
+              type: 'error',
+              payload: {
+                error: result.error || 'Failed to evaluate telemetry',
+                status: result.status || 400,
+              },
+              ...(requestId != null ? { requestId } : {}),
+            });
+            return;
+          }
+
+          telemetry$.next({
+            points,
+            clientId,
+            user,
+            receivedAt: result?.receivedAt || new Date().toISOString(),
+          });
+
+          if (result !== undefined) {
+            send(socket, {
+              type: 'telemetry.ack',
+              payload: result,
+              ...(requestId != null ? { requestId } : {}),
+            });
+          }
+        } catch (error) {
+          send(socket, {
+            type: 'error',
+            payload: { error: error?.message || 'Failed to process telemetry', status: 500 },
+            ...(requestId != null ? { requestId } : {}),
+          });
+        }
+        return;
+      }
+
+      telemetry$.next({
+        points,
+        clientId,
+        user,
+        receivedAt: new Date().toISOString(),
+      });
     });
 
     socket.on('close', () => clients.delete(socket));
@@ -125,10 +223,12 @@ export function createTelemetryHub(server, {
   return {
     broadcast,
     clientCount: () => clients.size,
+    telemetry$: telemetry$.asObservable(),
     close: () => new Promise((resolve) => {
       if (closed) return resolve();
       closed = true;
       clearInterval(heartbeat);
+      try { telemetry$.complete(); } catch {}
       for (const socket of clients.keys()) {
         try { socket.close(1001, 'Server shutting down'); } catch {}
       }
