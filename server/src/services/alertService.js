@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import { Alert } from '../models/Alert.js';
 import { eventBus } from './eventBus.js';
 import { ruleEngine } from './ruleEngine.js';
@@ -28,11 +29,15 @@ function toAlertDocument(action) {
 export function initAlertService() {
   const handleAlert = async (action) => {
     let record;
-    try {
-      const doc = await Alert.create(toAlertDocument(action));
-      record = { ...doc.toObject(), persisted: true };
-    } catch (error) {
-      console.error('[alerts] Failed to persist alert:', error.message);
+    if (mongoose.connection.readyState === 1) {
+      try {
+        const doc = await Alert.create(toAlertDocument(action));
+        record = { ...doc.toObject(), persisted: true };
+      } catch (error) {
+        console.error('[alerts] Failed to persist alert:', error.message);
+        record = { ...action, persisted: false };
+      }
+    } else {
       record = { ...action, persisted: false };
     }
 

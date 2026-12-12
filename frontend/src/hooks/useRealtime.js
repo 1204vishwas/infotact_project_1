@@ -26,6 +26,7 @@ export function useRealtime(token) {
   const [telemetry, setTelemetry] = useState([]);
   const [ruleStatus, setRuleStatus] = useState(null);
   const [lastError, setLastError] = useState(null);
+  const [lastAck, setLastAck] = useState(null);
 
   const socketRef = useRef(null);
   const reconnectTimerRef = useRef(null);
@@ -89,6 +90,17 @@ export function useRealtime(token) {
 
         if (message.type === 'rule.status') {
           setRuleStatus(message.payload);
+          return;
+        }
+
+        if (message.type === 'telemetry.ack') {
+          setLastAck(message.payload);
+          setLastError(null);
+          return;
+        }
+
+        if (message.type === 'error') {
+          setLastError(message.payload?.error || 'WebSocket error');
         }
       };
 
@@ -129,7 +141,21 @@ export function useRealtime(token) {
   }, [token]);
 
   const clearAlerts = useCallback(() => setAlerts([]), []);
+  const sendTelemetry = useCallback((payload, requestId = null) => {
+    const socket = socketRef.current;
+    if (!socket || socket.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+    socket.send(
+      JSON.stringify({
+        type: 'telemetry',
+        payload,
+        ...(requestId != null ? { requestId } : {}),
+      })
+    );
+    return true;
+  }, []);
   const wsUrl = resolveWsUrl();
 
-  return { status, alerts, telemetry, ruleStatus, lastError, clearAlerts, wsUrl };
+  return { status, alerts, telemetry, ruleStatus, lastError, lastAck, clearAlerts, sendTelemetry, wsUrl };
 }

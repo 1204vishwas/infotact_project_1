@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import { Subject } from 'rxjs';
 import { compileGraph } from '../compiler/graphCompiler.js';
 
 /**
@@ -13,6 +14,8 @@ class RuleEngine extends EventEmitter {
   constructor() {
     super();
     this.runtimes = new Map();
+    this.telemetry$ = new Subject();
+    this.telemetrySubscription = this.connectStream(this.telemetry$);
   }
 
   isActive() {
@@ -58,6 +61,9 @@ class RuleEngine extends EventEmitter {
       }),
       error: (error) => this.emit('runtime.error', { runtimeId, error }),
     });
+    const errorSubscription = runtime.errors$.subscribe({
+      next: (error) => this.emit('runtime.error', { runtimeId, error }),
+    });
 
     this.runtimes.set(runtimeId, {
       runtimeId,
@@ -68,6 +74,7 @@ class RuleEngine extends EventEmitter {
       compiled: result,
       runtime,
       actionSubscription,
+      errorSubscription,
       activatedAt: new Date().toISOString(),
     });
 
@@ -82,6 +89,7 @@ class RuleEngine extends EventEmitter {
     if (!record) return false;
 
     try { record.actionSubscription?.unsubscribe(); } catch {}
+    try { record.errorSubscription?.unsubscribe(); } catch {}
     try { record.runtime.destroy(); } catch {}
     this.runtimes.delete(key);
 
@@ -139,6 +147,29 @@ class RuleEngine extends EventEmitter {
       rules: this.runtimes.size,
       evaluations: pointsPushed * this.runtimes.size,
     };
+  }
+
+  /**
+   * Connects an RxJS Observable stream of incoming telemetry points or batches
+   * directly to every active compiled pipeline for in-memory evaluation.
+   */
+  connectStream(stream$) {
+    if (!stream$ || typeof stream$.subscribe !== 'function') {
+      throw new TypeError('Stream must be an RxJS-compatible Observable');
+    }
+
+    return stream$.subscribe({
+      next: (payload) => {
+        if (Array.isArray(payload)) {
+          this.pushBatch(payload);
+        } else if (payload && Array.isArray(payload.points)) {
+          this.pushBatch(payload.points);
+        } else if (payload && typeof payload === 'object') {
+          this.push(payload);
+        }
+      },
+      error: (error) => this.emit('runtime.error', { runtimeId: 'stream', error }),
+    });
   }
 
   getStatus() {
