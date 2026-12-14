@@ -13,6 +13,8 @@ import 'reactflow/dist/style.css';
 import { DataSourceNode } from '../nodes/DataSourceNode';
 import { MathOperationNode } from '../nodes/MathOperationNode';
 import { ActionTriggerNode } from '../nodes/ActionTriggerNode';
+import { LiveDashboardPanel } from '../components/dashboard/LiveDashboardPanel';
+import { SvgStreamAreaChart } from '../components/dashboard/SvgStreamAreaChart';
 import { useRealtime } from '../hooks/useRealtime';
 import { useAuth } from '../hooks/useAuth';
 import {
@@ -21,6 +23,7 @@ import {
   serializeGraph,
   calculateDropPosition,
 } from '../utils/canvas';
+import { buildSingleSeriesData, extractGraphThresholds } from '../utils/streamDashboard';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '');
 
@@ -140,25 +143,53 @@ function AlertsPanel({ alerts, isActive }) {
   );
 }
 
-function TelemetryPanel({ points }) {
+function TelemetryPanel({ points, series = [], nodes = [], onOpenDashboard }) {
+  const miniData = useMemo(
+    () => buildSingleSeriesData(series, { seriesKey: 'all', maxPoints: 30, movingAvgWindow: 5 }),
+    [series]
+  );
+  const thresholds = useMemo(() => extractGraphThresholds(nodes), [nodes]);
+
   if (points.length === 0) {
     return (
       <div className="panel-empty">
-        No live telemetry yet. Activate a rule, then push test telemetry or run the simulator.
+        No live telemetry yet. Activate a rule, then push test telemetry, run the simulator, or{' '}
+        <button type="button" className="inline-link-btn" onClick={onOpenDashboard}>
+          open Live Dashboard
+        </button>.
       </div>
     );
   }
 
   return (
-    <div className="telemetry-list">
-      {points.slice(0, 80).map((point, index) => (
-        <div className="telemetry-row" key={`${point.timestamp}-${point.deviceId}-${point.metric}-${index}`}>
-          <span className="telemetry-time">{formatTime(point.timestamp)}</span>
-          <span className="telemetry-device">{point.deviceId}</span>
-          <span className="telemetry-metric">{point.metric}</span>
-          <span className="telemetry-value">{Number(point.value).toFixed(2)} {point.unit || ''}</span>
+    <div className="telemetry-panel-stack">
+      <div className="telemetry-mini-chart">
+        <div className="telemetry-mini-head">
+          <span>Live Stream ({miniData.length} pts)</span>
+          {onOpenDashboard && (
+            <button type="button" className="inline-link-btn" onClick={onOpenDashboard}>
+              Expand Dashboard →
+            </button>
+          )}
         </div>
-      ))}
+        <SvgStreamAreaChart
+          data={miniData}
+          thresholds={thresholds}
+          showMovingAvg
+          height={130}
+          compact
+        />
+      </div>
+      <div className="telemetry-list">
+        {points.slice(0, 80).map((point, index) => (
+          <div className="telemetry-row" key={`${point.timestamp}-${point.deviceId}-${point.metric}-${index}`}>
+            <span className="telemetry-time">{formatTime(point.timestamp)}</span>
+            <span className="telemetry-device">{point.deviceId}</span>
+            <span className="telemetry-metric">{point.metric}</span>
+            <span className="telemetry-value">{Number(point.value).toFixed(2)} {point.unit || ''}</span>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
@@ -355,7 +386,8 @@ function CanvasFlowInner() {
   const [savedBusy, setSavedBusy] = useState(false);
   const [outputTab, setOutputTab] = useState('output');
   const [serverRuleStatus, setServerRuleStatus] = useState(null);
-  const [mobileView, setMobileView] = useState('canvas'); // 'library' | 'canvas' | 'sidebar'
+  const [mobileView, setMobileView] = useState('canvas'); // 'library' | 'canvas' | 'sidebar' | 'dashboard'
+  const [workspaceMode, setWorkspaceMode] = useState('canvas'); // 'canvas' | 'dashboard' | 'split'
   const [librarySearch, setLibrarySearch] = useState('');
 
   const filteredLibrary = useMemo(() => {
@@ -379,10 +411,14 @@ function CanvasFlowInner() {
     status: liveStatus,
     alerts,
     telemetry,
+    telemetrySeries,
     ruleStatus,
     lastError,
     lastAck,
+    subscribe,
+    ingestTelemetryBatch,
     clearAlerts,
+    clearTelemetry,
     sendTelemetry,
     wsUrl,
   } = useRealtime(token);
@@ -839,6 +875,29 @@ function CanvasFlowInner() {
           <button className="link-button" onClick={logout}>Sign out</button>
         </div>
         <div className="toolbar">
+          <div className="workspace-mode-switch" role="group" aria-label="Workspace view mode">
+            <button
+              type="button"
+              className={`mode-btn ${workspaceMode === 'canvas' ? 'active' : ''}`}
+              onClick={() => setWorkspaceMode('canvas')}
+            >
+              Rule Canvas
+            </button>
+            <button
+              type="button"
+              className={`mode-btn ${workspaceMode === 'dashboard' ? 'active' : ''}`}
+              onClick={() => setWorkspaceMode('dashboard')}
+            >
+              Live Dashboard
+            </button>
+            <button
+              type="button"
+              className={`mode-btn ${workspaceMode === 'split' ? 'active' : ''}`}
+              onClick={() => setWorkspaceMode('split')}
+            >
+              Split View
+            </button>
+          </div>
           <div className="toolbar-group">
             <button onClick={() => loadTemplate('default')} title="Load default turbine pipeline">Turbine Template</button>
             <button onClick={() => loadTemplate('anomaly')} title="Load vibration anomaly pipeline">Anomaly Template</button>
@@ -868,31 +927,68 @@ function CanvasFlowInner() {
       <nav className="mobile-view-nav" aria-label="Mobile workspace view switcher">
         <button
           type="button"
-          className={`mobile-tab-btn ${mobileView === 'library' ? 'active' : ''}`}
-          onClick={() => setMobileView('library')}
+          className={`mobile-tab-btn ${mobileView === 'library' && workspaceMode !== 'dashboard' ? 'active' : ''}`}
+          onClick={() => {
+            setMobileView('library');
+            if (workspaceMode === 'dashboard') setWorkspaceMode('canvas');
+          }}
         >
           <span className="mobile-tab-icon">📚</span>
           <span>Node Library</span>
         </button>
         <button
           type="button"
-          className={`mobile-tab-btn ${mobileView === 'canvas' ? 'active' : ''}`}
-          onClick={() => setMobileView('canvas')}
+          className={`mobile-tab-btn ${mobileView === 'canvas' && workspaceMode !== 'dashboard' ? 'active' : ''}`}
+          onClick={() => {
+            setMobileView('canvas');
+            if (workspaceMode === 'dashboard') setWorkspaceMode('canvas');
+          }}
         >
           <span className="mobile-tab-icon">⚡</span>
           <span>Rule Canvas</span>
         </button>
         <button
           type="button"
-          className={`mobile-tab-btn ${mobileView === 'sidebar' ? 'active' : ''}`}
-          onClick={() => setMobileView('sidebar')}
+          className={`mobile-tab-btn ${mobileView === 'sidebar' && workspaceMode !== 'dashboard' ? 'active' : ''}`}
+          onClick={() => {
+            setMobileView('sidebar');
+            if (workspaceMode === 'dashboard') setWorkspaceMode('canvas');
+          }}
         >
-          <span className="mobile-tab-icon">📊</span>
+          <span className="mobile-tab-icon">🔔</span>
           <span>Output &amp; Alerts</span>
+        </button>
+        <button
+          type="button"
+          className={`mobile-tab-btn ${workspaceMode === 'dashboard' ? 'active' : ''}`}
+          onClick={() => {
+            setMobileView('dashboard');
+            setWorkspaceMode('dashboard');
+          }}
+        >
+          <span className="mobile-tab-icon">📈</span>
+          <span>Live Charts</span>
         </button>
       </nav>
 
-      <main className={`workspace workspace-week2 mobile-view-${mobileView}`}>
+      {workspaceMode === 'dashboard' ? (
+        <main className="workspace-dashboard-only">
+          <LiveDashboardPanel
+            liveStatus={liveStatus}
+            wsUrl={wsUrl}
+            subscribe={subscribe}
+            telemetrySeries={telemetrySeries}
+            alerts={alerts}
+            activeRulesCount={activeRules.length}
+            nodes={nodes}
+            onPushTestTelemetry={sendTestTelemetry}
+            onPushWsTelemetry={sendWsTestTelemetry}
+            onClearTelemetry={clearTelemetry}
+            onInjectDemoBatch={(batch) => ingestTelemetryBatch(batch, { transport: 'demo-stream' })}
+          />
+        </main>
+      ) : (
+      <main className={`workspace workspace-week2 mobile-view-${mobileView} ${workspaceMode === 'split' ? 'workspace-split' : ''}`}>
         <aside className="palette">
           <div className="palette-header">
             <h2>Node Library</h2>
@@ -1135,11 +1231,36 @@ function CanvasFlowInner() {
                 }</pre>
               )}
               {outputTab === 'alerts' && <AlertsPanel alerts={alerts} isActive={isActive} />}
-              {outputTab === 'telemetry' && <TelemetryPanel points={telemetry} />}
+              {outputTab === 'telemetry' && (
+                <TelemetryPanel
+                  points={telemetry}
+                  series={telemetrySeries}
+                  nodes={nodes}
+                  onOpenDashboard={() => setWorkspaceMode('dashboard')}
+                />
+              )}
             </div>
           </div>
         </aside>
+        {workspaceMode === 'split' && (
+          <div className="split-dashboard-pane">
+            <LiveDashboardPanel
+              liveStatus={liveStatus}
+              wsUrl={wsUrl}
+              subscribe={subscribe}
+              telemetrySeries={telemetrySeries}
+              alerts={alerts}
+              activeRulesCount={activeRules.length}
+              nodes={nodes}
+              onPushTestTelemetry={sendTestTelemetry}
+              onPushWsTelemetry={sendWsTestTelemetry}
+              onClearTelemetry={clearTelemetry}
+              onInjectDemoBatch={(batch) => ingestTelemetryBatch(batch, { transport: 'demo-stream' })}
+            />
+          </div>
+        )}
       </main>
+      )}
     </div>
   );
 }

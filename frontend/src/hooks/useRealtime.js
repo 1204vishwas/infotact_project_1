@@ -1,36 +1,79 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { mergeAlerts, resolveWsUrl, withToken } from '../utils/realtime';
+import { appendRollingPoints } from '../utils/streamDashboard';
 
-const MAX_ALERTS = 50;
-const MAX_POINTS = 120;
-
-function resolveWsUrl() {
-  const explicit = (import.meta.env.VITE_WS_URL || '').trim();
-  if (explicit) return explicit.replace(/\/$/, '');
-
-  const apiBase = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/$/, '');
-  if (apiBase) return `${apiBase.replace(/^http/, 'ws')}/ws`;
-
-  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${protocol}//${window.location.host}/ws`;
-}
-
-function withToken(url, token) {
-  if (!token) return url;
-  const separator = url.includes('?') ? '&' : '?';
-  return `${url}${separator}token=${encodeURIComponent(token)}`;
-}
+const MAX_ALERTS = 80;
+const MAX_POINTS = 240;
 
 export function useRealtime(token) {
   const [status, setStatus] = useState(token ? 'connecting' : 'offline');
   const [alerts, setAlerts] = useState([]);
   const [telemetry, setTelemetry] = useState([]);
+  const [telemetrySeries, setTelemetrySeries] = useState([]);
   const [ruleStatus, setRuleStatus] = useState(null);
   const [lastError, setLastError] = useState(null);
   const [lastAck, setLastAck] = useState(null);
+  const [streamMeta, setStreamMeta] = useState({
+    batchesReceived: 0,
+    pointsReceived: 0,
+    lastMessageAt: null,
+    transport: 'websocket',
+  });
 
   const socketRef = useRef(null);
   const reconnectTimerRef = useRef(null);
   const attemptsRef = useRef(0);
+  const subscribersRef = useRef(new Map());
+
+  const emitToSubscribers = useCallback((type, payload, rawMessage) => {
+    const typeListeners = subscribersRef.current.get(type);
+    if (typeListeners) {
+      for (const listener of typeListeners) {
+        try {
+          listener(payload, rawMessage);
+        } catch {
+          // Keep stream healthy if a subscriber throws.
+        }
+      }
+    }
+    const wildcardListeners = subscribersRef.current.get('*');
+    if (wildcardListeners) {
+      for (const listener of wildcardListeners) {
+        try {
+          listener(payload, rawMessage);
+        } catch {
+          // Keep stream healthy if a wildcard subscriber throws.
+        }
+      }
+    }
+  }, []);
+
+  const ingestTelemetryBatch = useCallback(
+    (points, { transport = 'websocket', receivedAt = new Date().toISOString() } = {}) => {
+      const list = Array.isArray(points) ? points : [points];
+      if (list.length === 0) return;
+
+      setTelemetry((previous) => [...list.slice(-MAX_POINTS).reverse(), ...previous].slice(0, MAX_POINTS));
+      setTelemetrySeries((previous) => appendRollingPoints(previous, list, MAX_POINTS));
+      setStreamMeta((prev) => ({
+        batchesReceived: prev.batchesReceived + 1,
+        pointsReceived: prev.pointsReceived + list.length,
+        lastMessageAt: receivedAt,
+        transport,
+      }));
+      emitToSubscribers('telemetry', { points: list, transport, receivedAt }, { type: 'telemetry', payload: { points: list, transport, receivedAt } });
+    },
+    [emitToSubscribers]
+  );
+
+  const ingestAlert = useCallback(
+    (alert) => {
+      if (!alert) return;
+      setAlerts((previous) => mergeAlerts([alert], previous, MAX_ALERTS));
+      emitToSubscribers('alert', alert, { type: 'alert', payload: alert });
+    },
+    [emitToSubscribers]
+  );
 
   useEffect(() => {
     if (!token) {
@@ -72,35 +115,42 @@ export function useRealtime(token) {
 
         if (message.type === 'welcome') {
           if (message.payload?.rule) setRuleStatus(message.payload.rule);
+          emitToSubscribers('welcome', message.payload, message);
           return;
         }
 
         if (message.type === 'alert') {
-          setAlerts((previous) => [message.payload, ...previous].slice(0, MAX_ALERTS));
+          ingestAlert(message.payload);
           return;
         }
 
         if (message.type === 'telemetry') {
           const points = Array.isArray(message.payload?.points) ? message.payload.points : [];
           if (points.length > 0) {
-            setTelemetry((previous) => [...points.slice(-MAX_POINTS), ...previous].slice(0, MAX_POINTS));
+            ingestTelemetryBatch(points, {
+              transport: message.payload?.transport || 'websocket',
+              receivedAt: message.payload?.receivedAt || message.sentAt || new Date().toISOString(),
+            });
           }
           return;
         }
 
         if (message.type === 'rule.status') {
           setRuleStatus(message.payload);
+          emitToSubscribers('rule.status', message.payload, message);
           return;
         }
 
         if (message.type === 'telemetry.ack') {
           setLastAck(message.payload);
           setLastError(null);
+          emitToSubscribers('telemetry.ack', message.payload, message);
           return;
         }
 
         if (message.type === 'error') {
           setLastError(message.payload?.error || 'WebSocket error');
+          emitToSubscribers('error', message.payload, message);
         }
       };
 
@@ -138,9 +188,30 @@ export function useRealtime(token) {
       }
       socketRef.current = null;
     };
-  }, [token]);
+  }, [token, emitToSubscribers, ingestAlert, ingestTelemetryBatch]);
+
+  const subscribe = useCallback((type, listener) => {
+    if (typeof listener !== 'function') return () => {};
+    const channel = String(type || '*');
+    if (!subscribersRef.current.has(channel)) {
+      subscribersRef.current.set(channel, new Set());
+    }
+    const set = subscribersRef.current.get(channel);
+    set.add(listener);
+    return () => {
+      set.delete(listener);
+      if (set.size === 0) {
+        subscribersRef.current.delete(channel);
+      }
+    };
+  }, []);
 
   const clearAlerts = useCallback(() => setAlerts([]), []);
+  const clearTelemetry = useCallback(() => {
+    setTelemetry([]);
+    setTelemetrySeries([]);
+  }, []);
+
   const sendTelemetry = useCallback((payload, requestId = null) => {
     const socket = socketRef.current;
     if (!socket || socket.readyState !== WebSocket.OPEN) {
@@ -155,7 +226,24 @@ export function useRealtime(token) {
     );
     return true;
   }, []);
+
   const wsUrl = resolveWsUrl();
 
-  return { status, alerts, telemetry, ruleStatus, lastError, lastAck, clearAlerts, sendTelemetry, wsUrl };
+  return {
+    status,
+    alerts,
+    telemetry,
+    telemetrySeries,
+    ruleStatus,
+    lastError,
+    lastAck,
+    streamMeta,
+    subscribe,
+    ingestTelemetryBatch,
+    ingestAlert,
+    clearAlerts,
+    clearTelemetry,
+    sendTelemetry,
+    wsUrl,
+  };
 }
