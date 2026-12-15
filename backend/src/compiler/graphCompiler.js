@@ -583,17 +583,28 @@ export function buildActionHandler(node, actionsSubject, errors$ = null) {
         return evt[key] !== undefined ? String(evt[key]) : match;
       });
 
+      const integration = {};
+      if (node.data?.method) integration.method = String(node.data.method).toUpperCase();
+      if (node.data?.headers) integration.headers = node.data.headers;
+      if (node.data?.timeoutMs !== undefined && node.data?.timeoutMs !== '') integration.timeoutMs = toNumber(node.data.timeoutMs, 5000);
+      if (node.data?.retries !== undefined && node.data?.retries !== '') integration.retries = toNumber(node.data.retries, 1);
+      if (node.data?.cooldownMs !== undefined && node.data?.cooldownMs !== '') integration.cooldownMs = toNumber(node.data.cooldownMs, 0);
+      if (node.data?.provider) integration.provider = String(node.data.provider);
+      if (node.data?.secret) integration.hasSecret = true;
+
       const action = {
         id: `${node.id}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         nodeId: node.id,
         kind,
         label: node.data?.label || 'Action Trigger',
-        target: node.data?.target || node.data?.url || node.data?.phone || null,
+        target: node.data?.target || node.data?.url || node.data?.phone || node.data?.email || null,
         channel: node.data?.channel || kind,
         message: templatedMessage,
         payload: evt,
         severity: node.data?.severity || (evt.meta?.threshold ? 'critical' : 'warning'),
         triggeredAt: new Date().toISOString(),
+        ...(Object.keys(integration).length > 0 ? { integration } : {}),
+        ...(node.data?.secret ? { _outbound: { secret: String(node.data.secret) } } : {}),
       };
 
       // Check custom action handler
@@ -915,7 +926,10 @@ export function simulateGraph(input, events = [], options = {}) {
   subs.push(
     runtime.actions$.subscribe({
       next: (a) => {
-        if (actions.length < maxActions) actions.push(a);
+        if (actions.length < maxActions) {
+          const { _outbound, ...safeAction } = a;
+          actions.push(safeAction);
+        }
       },
     })
   );

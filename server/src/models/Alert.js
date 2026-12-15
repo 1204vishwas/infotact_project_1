@@ -14,6 +14,17 @@ const alertSchema = new mongoose.Schema(
     channel: { type: String, default: null },
     message: { type: String, default: '' },
     payload: { type: mongoose.Schema.Types.Mixed, default: null },
+    delivery: {
+      deliveryId: { type: String, default: null },
+      status: { type: String, default: null },
+      channel: { type: String, default: null },
+      httpStatus: { type: Number, default: null },
+      messageId: { type: String, default: null },
+      attempts: { type: Number, default: null },
+      latencyMs: { type: Number, default: null },
+      error: { type: String, default: null },
+      dispatchedAt: { type: Date, default: null },
+    },
     triggeredAt: { type: Date, required: true, default: Date.now, index: true },
   },
   {

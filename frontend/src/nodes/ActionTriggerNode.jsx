@@ -1,23 +1,23 @@
 import React, { memo } from 'react';
 import { Handle, Position } from 'reactflow';
 
-function getActionConfig(kind = 'sms') {
+function getActionConfig(kind = 'sms', data = {}) {
   const norm = String(kind).toLowerCase();
   switch (norm) {
     case 'webhook':
       return {
         label: 'Webhook Alert',
         icon: '🌐',
-        channelName: 'HTTP POST',
+        channelName: `HTTP ${String(data.method || 'POST').toUpperCase()}`,
         badgeClass: 'badge-webhook',
         targetLabel: 'Endpoint URL',
-        defaultTarget: 'https://api.domain.com/hook',
+        defaultTarget: '/api/integrations/mock-webhook',
       };
     case 'email':
       return {
         label: 'Email Alert',
         icon: '✉️',
-        channelName: 'SMTP / SES',
+        channelName: 'Mock SMTP / SES',
         badgeClass: 'badge-email',
         targetLabel: 'Recipient Email',
         defaultTarget: 'ops@nexusflow.io',
@@ -45,7 +45,7 @@ function getActionConfig(kind = 'sms') {
       return {
         label: 'SMS Alert',
         icon: '📱',
-        channelName: 'Twilio SMS',
+        channelName: 'Mock SMS Gateway',
         badgeClass: 'badge-sms',
         targetLabel: 'Phone Number',
         defaultTarget: '+1 (555) 019-2834',
@@ -82,7 +82,9 @@ export const ActionTriggerNode = memo(function ActionTriggerNode({ id, data = {}
   const kind = data.kind || data.channel || 'sms';
   const target = data.target || data.url || data.phone || data.email || '';
   const severity = (data.severity || 'critical').toLowerCase();
-  const config = getActionConfig(kind);
+  const config = getActionConfig(kind, data);
+  const cooldownMs = Number(data.cooldownMs || 0);
+  const hasSecret = Boolean(data.secret);
 
   return (
     <div className={`node-card action custom-node action-trigger-node ${selected ? 'selected' : ''}`}>
@@ -118,7 +120,11 @@ export const ActionTriggerNode = memo(function ActionTriggerNode({ id, data = {}
       <div className="action-destination-card" title={`${config.targetLabel}: ${target || 'n/a'}`}>
         <div className="destination-top">
           <span className="destination-channel">{config.channelName}</span>
-          <span className="destination-kind">{kind.toUpperCase()}</span>
+          <span className="destination-kind">
+            {kind.toUpperCase()}
+            {hasSecret ? ' · HMAC' : ''}
+            {cooldownMs > 0 ? ` · ${cooldownMs >= 1000 ? `${(cooldownMs / 1000).toFixed(0)}s` : `${cooldownMs}ms`}` : ''}
+          </span>
         </div>
         <div className="destination-target">
           <span className="target-icon">↳</span>

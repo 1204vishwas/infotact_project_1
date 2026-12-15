@@ -9,6 +9,7 @@ import { telemetryRouter } from './routes/telemetry.js';
 import { graphRouter } from './routes/graphs.js';
 import { alertRouter } from './routes/alerts.js';
 import { authRouter } from './routes/auth.js';
+import { integrationRouter } from './routes/integrations.js';
 import { createTelemetryHub } from './ws/telemetryHub.js';
 import { eventBus } from './services/eventBus.js';
 import { ruleEngine } from './services/ruleEngine.js';
@@ -41,6 +42,7 @@ app.use('/api/auth', authRouter);
 app.use('/api/telemetry', telemetryRouter);
 app.use('/api/graphs', graphRouter);
 app.use('/api/alerts', alertRouter);
+app.use('/api/integrations', integrationRouter);
 
 app.use((req, res) => {
   res.status(404).json({ error: `Route not found: ${req.method} ${req.path}` });
@@ -64,6 +66,7 @@ initAlertService();
 
 eventBus.on('telemetry', (payload) => hub.broadcast('telemetry', payload));
 eventBus.on('alert', (alert) => hub.broadcast('alert', alert, { ownerId: alert.ownerId }));
+eventBus.on('alert.delivery', (payload) => hub.broadcast('alert.delivery', payload, { ownerId: payload.ownerId }));
 eventBus.on('rule.status', (status) => hub.broadcast('rule.status', status));
 
 ruleEngine.on('activated', (status) => eventBus.emit('rule.status', status));

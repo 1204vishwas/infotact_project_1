@@ -81,7 +81,17 @@ const PRESET_TEMPLATES = {
         id: 'action-1',
         type: 'actionTrigger',
         position: { x: 660, y: 180 },
-        data: { label: 'Webhook Alert', kind: 'webhook', channel: 'webhook', target: 'https://example.com/alerts/vibration', message: 'Vibration anomaly detected' },
+        data: {
+          label: 'Webhook Alert',
+          kind: 'webhook',
+          channel: 'webhook',
+          method: 'POST',
+          target: '/api/integrations/mock-webhook',
+          url: '/api/integrations/mock-webhook',
+          retries: 1,
+          timeoutMs: 5000,
+          message: 'Vibration anomaly detected: {deviceId} {metric}={value}',
+        },
       },
     ],
     edges: [
@@ -121,10 +131,20 @@ function AlertsPanel({ alerts, isActive }) {
     <div className="alert-list">
       {alerts.map((alert, index) => {
         const value = Number(alert.payload?.value);
+        const delivery = alert.delivery;
         return (
           <div className="alert-item" key={alert._id || alert.id || `${alert.nodeId}-${index}`}>
             <div className="alert-top">
-              <span className={`alert-kind ${alert.kind || 'log'}`}>{alert.kind || 'alert'}</span>
+              <div className="alert-badges">
+                <span className={`alert-kind ${alert.kind || 'log'}`}>{alert.kind || 'alert'}</span>
+                {delivery?.status && (
+                  <span className={`delivery-pill status-${delivery.status}`} title={delivery.error || `Delivery ${delivery.status}`}>
+                    {delivery.status}
+                    {delivery.httpStatus ? ` (${delivery.httpStatus})` : ''}
+                    {delivery.messageId ? ` · ${delivery.messageId.slice(0, 10)}` : ''}
+                  </span>
+                )}
+              </div>
               <span className="alert-time">{formatTime(alert.triggeredAt || alert.createdAt)}</span>
             </div>
             <div className="alert-message">{alert.message || 'Alert triggered'}</div>
@@ -134,11 +154,159 @@ function AlertsPanel({ alerts, isActive }) {
             {Number.isFinite(value) ? (
               <div className="alert-meta">
                 value: {value.toFixed(2)} {alert.payload?.unit || ''}
+                {Number.isFinite(delivery?.latencyMs) && delivery?.status !== 'skipped' ? ` · ${delivery.latencyMs}ms` : ''}
               </div>
+            ) : null}
+            {delivery?.error ? (
+              <div className="alert-delivery-error">{delivery.error}</div>
             ) : null}
           </div>
         );
       })}
+    </div>
+  );
+}
+
+function IntegrationsPanel({
+  deliveries,
+  mockSms,
+  mockWebhooks,
+  loading,
+  onRefresh,
+  onClearSms,
+  onClearWebhooks,
+}) {
+  const [subTab, setSubTab] = useState('deliveries');
+
+  return (
+    <div className="integrations-panel">
+      <div className="integrations-subbar">
+        <div className="tab-row">
+          <button
+            type="button"
+            className={`tab ${subTab === 'deliveries' ? 'active' : ''}`}
+            onClick={() => setSubTab('deliveries')}
+          >
+            Deliveries ({deliveries.length})
+          </button>
+          <button
+            type="button"
+            className={`tab ${subTab === 'sms' ? 'active' : ''}`}
+            onClick={() => setSubTab('sms')}
+          >
+            Mock SMS ({mockSms.length})
+          </button>
+          <button
+            type="button"
+            className={`tab ${subTab === 'sink' ? 'active' : ''}`}
+            onClick={() => setSubTab('sink')}
+          >
+            Webhook Sink ({mockWebhooks.length})
+          </button>
+        </div>
+        <div className="header-actions">
+          <button type="button" onClick={onRefresh} disabled={loading} title="Refresh integration logs">
+            {loading ? '...' : 'Refresh'}
+          </button>
+          {subTab === 'sms' && mockSms.length > 0 && (
+            <button type="button" onClick={onClearSms}>Clear</button>
+          )}
+          {subTab === 'sink' && mockWebhooks.length > 0 && (
+            <button type="button" onClick={onClearWebhooks}>Clear</button>
+          )}
+        </div>
+      </div>
+
+      {subTab === 'deliveries' && (
+        deliveries.length === 0 ? (
+          <div className="panel-empty">
+            No outbound deliveries yet. Activate a Webhook, SMS, or Email rule and push telemetry, or click <strong>Test Action</strong> on an Action Trigger node.
+          </div>
+        ) : (
+          <div className="alert-list">
+            {deliveries.map((item) => (
+              <div className="alert-item" key={item.deliveryId || item._id}>
+                <div className="alert-top">
+                  <div className="alert-badges">
+                    <span className={`alert-kind ${item.channel || 'log'}`}>{item.channel}</span>
+                    <span className={`delivery-pill status-${item.status}`}>
+                      {item.status}
+                      {item.httpStatus ? ` (${item.httpStatus})` : ''}
+                    </span>
+                  </div>
+                  <span className="alert-time">{formatTime(item.dispatchedAt)}</span>
+                </div>
+                <div className="alert-message">{item.message || 'Outbound alert'}</div>
+                <div className="alert-meta">
+                  {item.method ? `${item.method} ` : ''}{item.target || 'local'} · {item.attempts ?? 0} attempt(s) · {item.latencyMs ?? 0}ms
+                </div>
+                {item.messageId && (
+                  <div className="alert-meta">Message ID: <code>{item.messageId}</code></div>
+                )}
+                {item.error && <div className="alert-delivery-error">{item.error}</div>}
+              </div>
+            ))}
+          </div>
+        )
+      )}
+
+      {subTab === 'sms' && (
+        mockSms.length === 0 ? (
+          <div className="panel-empty">
+            Mock SMS inbox is empty. Trigger an SMS Action node to inspect simulated SMS dispatches here.
+          </div>
+        ) : (
+          <div className="alert-list">
+            {mockSms.map((sms) => (
+              <div className="alert-item" key={sms.messageId || sms.id}>
+                <div className="alert-top">
+                  <div className="alert-badges">
+                    <span className="alert-kind sms">SMS</span>
+                    <span className={`delivery-pill status-${sms.status}`}>{sms.status}</span>
+                  </div>
+                  <span className="alert-time">{formatTime(sms.sentAt)}</span>
+                </div>
+                <div className="alert-message">{sms.message}</div>
+                <div className="alert-meta">
+                  To: <strong>{sms.to}</strong> · From: {sms.from} · {sms.segments} seg
+                </div>
+                <div className="alert-meta">SID: <code>{sms.messageId}</code></div>
+                {sms.error && <div className="alert-delivery-error">{sms.error}</div>}
+              </div>
+            ))}
+          </div>
+        )
+      )}
+
+      {subTab === 'sink' && (
+        mockWebhooks.length === 0 ? (
+          <div className="panel-empty">
+            Built-in Webhook Sink at <code>/api/integrations/mock-webhook</code> has not received any HTTP payloads yet.
+          </div>
+        ) : (
+          <div className="alert-list">
+            {mockWebhooks.map((hook) => (
+              <div className="alert-item" key={hook.receiptId}>
+                <div className="alert-top">
+                  <div className="alert-badges">
+                    <span className="alert-kind webhook">{hook.method || 'POST'}</span>
+                    {hook.signaturePresent && (
+                      <span className={`delivery-pill ${hook.signatureValid === false ? 'status-failed' : 'status-delivered'}`}>
+                        {hook.signatureValid === false ? 'HMAC invalid' : 'HMAC signed'}
+                      </span>
+                    )}
+                  </div>
+                  <span className="alert-time">{formatTime(hook.receivedAt)}</span>
+                </div>
+                <div className="alert-meta">
+                  Event: <code>{hook.event}</code> · Delivery: <code>{hook.deliveryId || 'n/a'}</code>
+                </div>
+                <pre className="webhook-sink-body">{JSON.stringify(hook.body, null, 2)}</pre>
+              </div>
+            ))}
+          </div>
+        )
+      )}
     </div>
   );
 }
@@ -194,12 +362,13 @@ function TelemetryPanel({ points, series = [], nodes = [], onOpenDashboard }) {
   );
 }
 
-function NodeConfigPanel({ node, onChange }) {
+function NodeConfigPanel({ node, onChange, onTestIntegration, testBusy, testResult }) {
   if (!node) {
     return <div className="config-empty">Select a node to configure its properties.</div>;
   }
   const { type, data } = node;
   const update = (patch) => onChange(node.id, { ...data, ...patch });
+  const actionKind = data.kind || data.channel || 'sms';
 
   return (
     <div className="config-form">
@@ -319,19 +488,23 @@ function NodeConfigPanel({ node, onChange }) {
           <div className="config-row two-col">
             <div>
               <label>Action Kind</label>
-              <select value={data.kind || data.channel || 'sms'} onChange={(e) => {
+              <select value={actionKind} onChange={(e) => {
                 const kind = e.target.value;
                 const patch = { kind, channel: kind };
-                if (kind === 'webhook') { patch.target = data.url || data.target || 'https://example.com/hook'; patch.url = patch.target; }
-                if (kind === 'email') { patch.target = data.email || data.target || 'ops@nexusflow.io'; }
-                if (kind === 'sms') { patch.target = data.phone || data.target || '+10000000000'; }
+                if (kind === 'webhook') {
+                  patch.target = data.url || data.target || '/api/integrations/mock-webhook';
+                  patch.url = patch.target;
+                  patch.method = data.method || 'POST';
+                }
+                if (kind === 'email') { patch.target = data.email || data.target || 'ops@nexusflow.io'; patch.email = patch.target; }
+                if (kind === 'sms') { patch.target = data.phone || data.target || '+10000000000'; patch.phone = patch.target; }
                 if (kind === 'log') { patch.target = 'server-log'; }
                 if (kind === 'alert') { patch.target = 'operator-console'; }
                 update(patch);
               }}>
-                <option value="sms">SMS</option>
-                <option value="webhook">Webhook</option>
-                <option value="email">Email</option>
+                <option value="sms">SMS (Mock Gateway)</option>
+                <option value="webhook">Webhook (HTTP API)</option>
+                <option value="email">Email (Mock SMTP)</option>
                 <option value="log">Log</option>
                 <option value="alert">Console Alert</option>
               </select>
@@ -345,25 +518,133 @@ function NodeConfigPanel({ node, onChange }) {
               </select>
             </div>
           </div>
+
           <div className="config-row">
-            <label>{(data.kind === 'webhook') ? 'Webhook URL' : (data.kind === 'email') ? 'Email Address' : (data.kind === 'log') ? 'Log Target' : (data.kind === 'alert') ? 'Broadcast Hub' : 'Phone / Target'}</label>
+            <div className="config-label-row">
+              <label>{(actionKind === 'webhook') ? 'Webhook URL' : (actionKind === 'email') ? 'Email Address' : (actionKind === 'log') ? 'Log Target' : (actionKind === 'alert') ? 'Broadcast Hub' : 'Phone / Target'}</label>
+              {actionKind === 'webhook' && (
+                <button
+                  type="button"
+                  className="inline-link-btn"
+                  onClick={() => update({ target: '/api/integrations/mock-webhook', url: '/api/integrations/mock-webhook' })}
+                >
+                  Use Mock Sink
+                </button>
+              )}
+            </div>
             <input
               value={data.target || ''}
               onChange={(e) => {
                 const v = e.target.value;
                 const patch = { target: v };
-                if ((data.kind || 'sms') === 'webhook') patch.url = v;
-                if ((data.kind || 'sms') === 'sms') patch.phone = v;
-                if ((data.kind || 'sms') === 'email') patch.email = v;
+                if (actionKind === 'webhook') patch.url = v;
+                if (actionKind === 'sms') patch.phone = v;
+                if (actionKind === 'email') patch.email = v;
                 update(patch);
               }}
             />
           </div>
+
+          {actionKind === 'webhook' && (
+            <>
+              <div className="config-row two-col">
+                <div>
+                  <label>HTTP Method</label>
+                  <select value={data.method || 'POST'} onChange={(e) => update({ method: e.target.value })}>
+                    <option value="POST">POST</option>
+                    <option value="PUT">PUT</option>
+                    <option value="PATCH">PATCH</option>
+                  </select>
+                </div>
+                <div>
+                  <label>Retries (5xx)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="5"
+                    value={data.retries ?? 1}
+                    onChange={(e) => update({ retries: toNumberOr(e.target.value, 1) })}
+                  />
+                </div>
+              </div>
+              <div className="config-row two-col">
+                <div>
+                  <label>Timeout (ms)</label>
+                  <input
+                    type="number"
+                    min="200"
+                    max="30000"
+                    value={data.timeoutMs ?? 5000}
+                    onChange={(e) => update({ timeoutMs: toNumberOr(e.target.value, 5000) })}
+                  />
+                </div>
+                <div>
+                  <label>Cooldown (ms)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={data.cooldownMs ?? 0}
+                    onChange={(e) => update({ cooldownMs: toNumberOr(e.target.value, 0) })}
+                  />
+                </div>
+              </div>
+              <div className="config-row">
+                <label>HMAC Signing Secret (optional)</label>
+                <input
+                  type="password"
+                  placeholder="Sets X-NexusFlow-Signature header"
+                  value={data.secret || ''}
+                  onChange={(e) => update({ secret: e.target.value })}
+                />
+              </div>
+              <div className="config-row">
+                <label>Custom Headers (JSON)</label>
+                <input
+                  placeholder='{"Authorization": "Bearer ..."}'
+                  value={typeof data.headers === 'string' ? data.headers : (data.headers ? JSON.stringify(data.headers) : '')}
+                  onChange={(e) => update({ headers: e.target.value })}
+                />
+              </div>
+            </>
+          )}
+
+          {(actionKind === 'sms' || actionKind === 'email') && (
+            <div className="config-row">
+              <label>Cooldown (ms)</label>
+              <input
+                type="number"
+                min="0"
+                value={data.cooldownMs ?? 0}
+                onChange={(e) => update({ cooldownMs: toNumberOr(e.target.value, 0) })}
+              />
+            </div>
+          )}
+
           <div className="config-row">
             <label>Message Template</label>
             <textarea rows={3} value={data.message || ''} onChange={(e) => update({ message: e.target.value })} />
             <div className="config-note">Tokens: <code>{'{deviceId}'}</code>, <code>{'{metric}'}</code>, <code>{'{value}'}</code>, <code>{'{threshold}'}</code></div>
           </div>
+
+          {['webhook', 'sms', 'email'].includes(actionKind) && onTestIntegration && (
+            <div className="config-row">
+              <button
+                type="button"
+                className="test-integration-btn"
+                onClick={() => onTestIntegration(node)}
+                disabled={testBusy}
+              >
+                {testBusy ? 'Testing...' : `Test ${actionKind.toUpperCase()} Action`}
+              </button>
+              {testResult && testResult.nodeId === node.id && (
+                <div className={`test-integration-status ${testResult.ok ? 'ok' : 'fail'}`}>
+                  {testResult.ok
+                    ? `Delivered (${testResult.delivery?.httpStatus || testResult.delivery?.messageId || 'ok'}) in ${testResult.delivery?.latencyMs ?? 0}ms`
+                    : (testResult.delivery?.error || testResult.error || 'Test failed')}
+                </div>
+              )}
+            </div>
+          )}
         </>
       )}
     </div>
@@ -389,6 +670,12 @@ function CanvasFlowInner() {
   const [mobileView, setMobileView] = useState('canvas'); // 'library' | 'canvas' | 'sidebar' | 'dashboard'
   const [workspaceMode, setWorkspaceMode] = useState('canvas'); // 'canvas' | 'dashboard' | 'split'
   const [librarySearch, setLibrarySearch] = useState('');
+  const [deliveries, setDeliveries] = useState([]);
+  const [mockSms, setMockSms] = useState([]);
+  const [mockWebhooks, setMockWebhooks] = useState([]);
+  const [integrationsLoading, setIntegrationsLoading] = useState(false);
+  const [integrationTestBusy, setIntegrationTestBusy] = useState(false);
+  const [integrationTestResult, setIntegrationTestResult] = useState(null);
 
   const filteredLibrary = useMemo(() => {
     const q = librarySearch.trim().toLowerCase();
@@ -467,10 +754,94 @@ function CanvasFlowInner() {
     }
   }, [authFetch]);
 
+  const fetchIntegrations = useCallback(async () => {
+    if (!token) return;
+    setIntegrationsLoading(true);
+    try {
+      const [delivRes, smsRes, sinkRes] = await Promise.all([
+        authFetch('/api/integrations/deliveries?limit=50'),
+        authFetch('/api/integrations/sms?limit=50'),
+        authFetch('/api/integrations/mock-webhook?limit=50'),
+      ]);
+      const [delivJson, smsJson, sinkJson] = await Promise.all([
+        delivRes.json().catch(() => ({})),
+        smsRes.json().catch(() => ({})),
+        sinkRes.json().catch(() => ({})),
+      ]);
+      if (delivRes.ok && Array.isArray(delivJson.items)) setDeliveries(delivJson.items);
+      if (smsRes.ok && Array.isArray(smsJson.items)) setMockSms(smsJson.items);
+      if (sinkRes.ok && Array.isArray(sinkJson.items)) setMockWebhooks(sinkJson.items);
+    } catch {
+      // Keep operational when offline
+    } finally {
+      setIntegrationsLoading(false);
+    }
+  }, [authFetch, token]);
+
+  const clearMockSms = useCallback(async () => {
+    try {
+      await authFetch('/api/integrations/sms', { method: 'DELETE' });
+      setMockSms([]);
+    } catch {
+      // ignore
+    }
+  }, [authFetch]);
+
+  const clearMockWebhooks = useCallback(async () => {
+    try {
+      await authFetch('/api/integrations/mock-webhook', { method: 'DELETE' });
+      setMockWebhooks([]);
+    } catch {
+      // ignore
+    }
+  }, [authFetch]);
+
+  const testIntegrationNode = useCallback(async (node) => {
+    if (!node) return;
+    setIntegrationTestBusy(true);
+    setIntegrationTestResult(null);
+    const d = node.data || {};
+    const kind = d.kind || d.channel || 'webhook';
+    try {
+      const res = await authFetch('/api/integrations/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          nodeId: node.id,
+          label: d.label || 'Action Trigger',
+          kind,
+          target: d.target || d.url || d.phone || d.email || '',
+          message: d.message || `Test alert from ${d.label || node.id}`,
+          severity: d.severity || 'warning',
+          method: d.method || 'POST',
+          headers: d.headers || null,
+          secret: d.secret || null,
+          timeoutMs: d.timeoutMs ?? 5000,
+          retries: 0,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      setIntegrationTestResult({ nodeId: node.id, ok: Boolean(json.ok), delivery: json.delivery || null, error: json.error || null });
+      await fetchIntegrations();
+    } catch (error) {
+      setIntegrationTestResult({ nodeId: node.id, ok: false, error: error.message });
+    } finally {
+      setIntegrationTestBusy(false);
+    }
+  }, [authFetch, fetchIntegrations]);
+
   useEffect(() => {
     fetchSavedGraphs();
     refreshActive();
-  }, [fetchSavedGraphs, refreshActive]);
+    fetchIntegrations();
+  }, [fetchSavedGraphs, refreshActive, fetchIntegrations]);
+
+  useEffect(() => {
+    if (typeof subscribe !== 'function') return undefined;
+    return subscribe('alert.delivery', () => {
+      fetchIntegrations();
+    });
+  }, [subscribe, fetchIntegrations]);
 
   useEffect(() => {
     if (ruleStatus) setServerRuleStatus(ruleStatus);
@@ -1204,7 +1575,13 @@ function CanvasFlowInner() {
               <h2>Node Configuration</h2>
               {selectedNodeId && <button className="danger" onClick={deleteSelected}>Delete</button>}
             </div>
-            <NodeConfigPanel node={selectedNode} onChange={updateNodeData} />
+            <NodeConfigPanel
+              node={selectedNode}
+              onChange={updateNodeData}
+              onTestIntegration={testIntegrationNode}
+              testBusy={integrationTestBusy}
+              testResult={integrationTestResult}
+            />
           </div>
 
           <div className="sidebar-section grow">
@@ -1215,6 +1592,15 @@ function CanvasFlowInner() {
                   Alerts{alerts.length ? ` (${alerts.length})` : ''}
                 </button>
                 <button className={`tab ${outputTab === 'telemetry' ? 'active' : ''}`} onClick={() => setOutputTab('telemetry')}>Live Data</button>
+                <button
+                  className={`tab ${outputTab === 'integrations' ? 'active' : ''}`}
+                  onClick={() => {
+                    setOutputTab('integrations');
+                    fetchIntegrations();
+                  }}
+                >
+                  Hooks{deliveries.length ? ` (${deliveries.length})` : ''}
+                </button>
               </div>
               <div className="header-actions">
                 {outputTab === 'alerts' && alerts.length > 0 && <button onClick={clearAlerts}>Clear</button>}
@@ -1237,6 +1623,17 @@ function CanvasFlowInner() {
                   series={telemetrySeries}
                   nodes={nodes}
                   onOpenDashboard={() => setWorkspaceMode('dashboard')}
+                />
+              )}
+              {outputTab === 'integrations' && (
+                <IntegrationsPanel
+                  deliveries={deliveries}
+                  mockSms={mockSms}
+                  mockWebhooks={mockWebhooks}
+                  loading={integrationsLoading}
+                  onRefresh={fetchIntegrations}
+                  onClearSms={clearMockSms}
+                  onClearWebhooks={clearMockWebhooks}
                 />
               )}
             </div>
