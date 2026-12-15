@@ -55,10 +55,11 @@ NexusFlow provides two cohesive subsystems tailored for edge-to-cloud IoT workfl
 
 - **Week 3 Deliverables — Live Rule Execution & WebSockets:**
   - **Live Rule Runtime (`server/src/services/ruleEngine.js`):** multi-rule fan-out executing incoming telemetry against all active RxJS pipelines.
-  - **WebSocket Hub (`server/src/ws/telemetryHub.js`):** `ws://localhost:5000/ws` with heartbeat, welcome status, reconnect handling, and live alert/telemetry broadcasts.
-  - **Alert Persistence & History (`server/src/models/Alert.js`):** saves fired actions to MongoDB; `GET /api/alerts`.
+  - **WebSocket Hub (`server/src/ws/telemetryHub.js`):** `ws://localhost:5000/ws` with heartbeat, welcome status, reconnect handling, and live alert/telemetry/delivery broadcasts.
+  - **Alert Persistence & History (`server/src/models/Alert.js`):** saves fired actions and outbound delivery status to MongoDB; `GET /api/alerts`.
+  - **Webhooks & Outbound Alerting (`backend/src/services/outboundService.js`, `backend/src/models/OutboundDelivery.js`):** dispatches outbound HTTP webhooks (`POST`/`PUT`/`PATCH`, custom headers, optional HMAC-SHA256 `X-NexusFlow-Signature`, timeout & retry backoff, cooldown throttling), Mock SMS Gateway (`SM...` SIDs & inbox), Mock Email Outbox, and a built-in Webhook Receiver Sink (`/api/integrations/mock-webhook`).
   - **Telemetry Mock Simulator (`server/scripts/telemetry-simulator.mjs`):** continuous ingestion streaming.
-  - **Canvas Real-Time Integration:** `useRealtime` hook, live alert drawer, telemetry buffer, and runtime rule toggle.
+  - **Canvas Real-Time Integration:** `useRealtime` hook, live alert drawer with delivery status pills, **Hooks** integrations panel (Deliveries, Mock SMS Inbox, Webhook Sink), inline Action Trigger test button, telemetry buffer, and runtime rule toggle.
 
 - **Security, Multi-Provider Authentication & Full Responsiveness:**
   - **Multi-Provider Authentication:** Sign in with Google (OAuth & profile simulation), Facebook, Email & password (`scrypt` salted hashing), 1-click Demo Operator login, or instant Guest Canvas access.
@@ -280,7 +281,20 @@ npm run dev
 | `POST` | `/api/auth/social` | Authenticate or provision via Google or Facebook OAuth session |
 | `GET` | `/api/auth/me` | Verify JWT session and fetch profile |
 | `GET` | `/api/alerts` | Query persisted rule trigger alerts (scoped to user) |
-| `WS` | `/ws?token=<jwt>` | Authenticated WebSocket stream (`welcome`, `telemetry`, `alert`, `rule.status`) |
+| `WS` | `/ws?token=<jwt>` | Authenticated WebSocket stream (`welcome`, `telemetry`, `alert`, `alert.delivery`, `rule.status`) |
+
+### Webhooks & Outbound Integrations
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/integrations/deliveries` | List outbound webhook, SMS, and email delivery logs (scoped to user) |
+| `POST` | `/api/integrations/test` | Dispatch a test webhook, mock SMS, or mock email immediately |
+| `GET` | `/api/integrations/sms` | Inspect messages dispatched to the built-in Mock SMS Gateway |
+| `DELETE` | `/api/integrations/sms` | Clear the Mock SMS Gateway inbox |
+| `GET` | `/api/integrations/emails` | Inspect messages dispatched to the built-in Mock Email Outbox |
+| `POST/PUT/PATCH` | `/api/integrations/mock-webhook` | Built-in Webhook Receiver Sink (verifies `X-NexusFlow-Signature` if configured) |
+| `GET` | `/api/integrations/mock-webhook` | Inspect payloads received by the built-in Webhook Sink |
+| `DELETE` | `/api/integrations/mock-webhook` | Clear the built-in Webhook Sink receipts |
 
 ---
 

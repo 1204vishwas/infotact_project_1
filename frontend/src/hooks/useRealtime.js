@@ -124,6 +124,22 @@ export function useRealtime(token) {
           return;
         }
 
+        if (message.type === 'alert.delivery') {
+          const deliveryPayload = message.payload;
+          if (deliveryPayload?.delivery) {
+            setAlerts((previous) =>
+              previous.map((item) => {
+                const sameId =
+                  (deliveryPayload._id && item._id && String(item._id) === String(deliveryPayload._id)) ||
+                  (deliveryPayload.alertId && item.id && String(item.id) === String(deliveryPayload.alertId));
+                return sameId ? { ...item, delivery: deliveryPayload.delivery } : item;
+              })
+            );
+            emitToSubscribers('alert.delivery', deliveryPayload, message);
+          }
+          return;
+        }
+
         if (message.type === 'telemetry') {
           const points = Array.isArray(message.payload?.points) ? message.payload.points : [];
           if (points.length > 0) {
