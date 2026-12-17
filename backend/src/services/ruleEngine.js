@@ -61,6 +61,37 @@ class RuleEngine extends EventEmitter {
       }),
       error: (error) => this.emit('runtime.error', { runtimeId, error }),
     });
+    const traceSubscription = runtime.traces$.subscribe({
+      next: (trace) => this.emit('trace', {
+        kind: 'node',
+        runtimeId,
+        graphId: meta.graphId != null ? String(meta.graphId) : null,
+        ownerId: meta.ownerId != null ? String(meta.ownerId) : null,
+        nodeId: trace.nodeId,
+        nodeType: trace.type,
+        at: trace.at,
+        value: trace.event?.value,
+        metric: trace.event?.metric,
+        unit: trace.event?.unit,
+        deviceId: trace.event?.deviceId,
+      }),
+    });
+    const edgeTraceSubscription = runtime.edgeTraces$.subscribe({
+      next: (trace) => this.emit('trace', {
+        kind: 'edge',
+        runtimeId,
+        graphId: meta.graphId != null ? String(meta.graphId) : null,
+        ownerId: meta.ownerId != null ? String(meta.ownerId) : null,
+        edgeId: trace.edgeId,
+        sourceId: trace.sourceId,
+        targetId: trace.targetId,
+        at: trace.at,
+        value: trace.event?.value,
+        metric: trace.event?.metric,
+        unit: trace.event?.unit,
+        deviceId: trace.event?.deviceId,
+      }),
+    });
     const errorSubscription = runtime.errors$.subscribe({
       next: (error) => this.emit('runtime.error', { runtimeId, error }),
     });
@@ -74,6 +105,8 @@ class RuleEngine extends EventEmitter {
       compiled: result,
       runtime,
       actionSubscription,
+      traceSubscription,
+      edgeTraceSubscription,
       errorSubscription,
       activatedAt: new Date().toISOString(),
     });
@@ -89,6 +122,8 @@ class RuleEngine extends EventEmitter {
     if (!record) return false;
 
     try { record.actionSubscription?.unsubscribe(); } catch {}
+    try { record.traceSubscription?.unsubscribe(); } catch {}
+    try { record.edgeTraceSubscription?.unsubscribe(); } catch {}
     try { record.errorSubscription?.unsubscribe(); } catch {}
     try { record.runtime.destroy(); } catch {}
     this.runtimes.delete(key);

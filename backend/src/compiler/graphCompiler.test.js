@@ -440,3 +440,28 @@ test('LogicCompiler: supports registering custom math operations dynamically', (
 
   LogicCompiler.unregisterMathOperation('absDelta');
 });
+
+test('RxJS Engine: simulateGraph emits edgeTraces only for traversed wires', () => {
+  const graph = {
+    nodes: [
+      { id: 's1', type: 'dataSource', position: { x: 0, y: 0 }, data: { deviceId: 'd1', metric: 'temp' } },
+      { id: 'th', type: 'mathOperation', position: { x: 100, y: 0 }, data: { kind: 'threshold', operator: '>', threshold: 80 } },
+      { id: 'act', type: 'actionTrigger', position: { x: 200, y: 0 }, data: { kind: 'log' } },
+    ],
+    edges: [
+      { id: 'edge-s-th', source: 's1', target: 'th' },
+      { id: 'edge-th-act', source: 'th', target: 'act' },
+    ],
+  };
+
+  const blocked = simulateGraph(graph, [{ deviceId: 'd1', metric: 'temp', value: 60 }]);
+  assert.equal(blocked.edgeTraces.length, 1);
+  assert.equal(blocked.edgeTraces[0].edgeId, 'edge-s-th');
+
+  const passed = simulateGraph(graph, [{ deviceId: 'd1', metric: 'temp', value: 95 }]);
+  assert.deepEqual(
+    passed.edgeTraces.map((e) => e.edgeId),
+    ['edge-s-th', 'edge-th-act']
+  );
+  assert.equal(passed.stats.edgeTraceCount, 2);
+});

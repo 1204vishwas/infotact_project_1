@@ -1,5 +1,14 @@
 import React, { memo } from 'react';
 import { Handle, Position } from 'reactflow';
+import { useCanvasActivityMeta, useNodeActivity } from '../context/CanvasActivityContext';
+
+function formatNodeValue(value, unit) {
+  if (value === null || value === undefined || value === '') return null;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  const text = Math.abs(n) >= 100 ? n.toFixed(1) : n.toFixed(2).replace(/\.00$/, '');
+  return unit ? `${text} ${unit}` : text;
+}
 
 function getActionConfig(kind = 'sms', data = {}) {
   const norm = String(kind).toLowerCase();
@@ -85,14 +94,26 @@ export const ActionTriggerNode = memo(function ActionTriggerNode({ id, data = {}
   const config = getActionConfig(kind, data);
   const cooldownMs = Number(data.cooldownMs || 0);
   const hasSecret = Boolean(data.secret);
+  const activity = useNodeActivity(id);
+  const meta = useCanvasActivityMeta();
+  const isTriggered = Boolean(meta.fxEnabled && activity?.active);
+  const liveValue = formatNodeValue(activity?.value, activity?.unit);
 
   return (
-    <div className={`node-card action custom-node action-trigger-node ${selected ? 'selected' : ''}`}>
+    <div
+      className={[
+        'node-card action custom-node action-trigger-node',
+        selected ? 'selected' : '',
+        isTriggered ? `node-flow-alert flow-severity-${severity}` : '',
+      ]
+        .filter(Boolean)
+        .join(' ')}
+    >
       {/* Target (Input) Handle */}
       <Handle
         type="target"
         position={Position.Left}
-        className="custom-handle target-handle"
+        className={`custom-handle target-handle ${isTriggered ? 'handle-glow' : ''}`}
         title="Trigger input from upstream rule"
       />
 
@@ -145,7 +166,15 @@ export const ActionTriggerNode = memo(function ActionTriggerNode({ id, data = {}
 
       {/* Terminal Sink Banner */}
       <div className="custom-node-port-footer port-sink">
-        <span className="sink-indicator">⏚ Terminal Sink (No Outflow)</span>
+        {isTriggered ? (
+          <span className="node-flow-chip chip-alert">
+            <span className="chip-dot" />
+            FIRED{liveValue ? ` · ${liveValue}` : ''}
+            {activity?.totalCount > 1 ? ` (×${activity.totalCount})` : ''}
+          </span>
+        ) : (
+          <span className="sink-indicator">⏚ Terminal Sink (No Outflow)</span>
+        )}
       </div>
     </div>
   );

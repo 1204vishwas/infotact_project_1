@@ -13,6 +13,12 @@ import 'reactflow/dist/style.css';
 import { DataSourceNode } from '../nodes/DataSourceNode';
 import { MathOperationNode } from '../nodes/MathOperationNode';
 import { ActionTriggerNode } from '../nodes/ActionTriggerNode';
+import { GlowingFlowEdge } from '../edges/GlowingFlowEdge';
+import {
+  CanvasActivityProvider,
+  useCanvasActivityActions,
+  useCanvasActivityMeta,
+} from '../context/CanvasActivityContext';
 import { LiveDashboardPanel } from '../components/dashboard/LiveDashboardPanel';
 import { SvgStreamAreaChart } from '../components/dashboard/SvgStreamAreaChart';
 import { useRealtime } from '../hooks/useRealtime';
@@ -23,6 +29,11 @@ import {
   serializeGraph,
   calculateDropPosition,
 } from '../utils/canvas';
+import {
+  buildLiveFlowWaves,
+  buildTraceWaves,
+  evaluateLocalFlow,
+} from '../utils/canvasFlow';
 import { buildSingleSeriesData, extractGraphThresholds } from '../utils/streamDashboard';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '');
@@ -710,6 +721,13 @@ function CanvasFlowInner() {
     wsUrl,
   } = useRealtime(token);
 
+  const activityStore = useCanvasActivityActions();
+  const activityMeta = useCanvasActivityMeta();
+  const nodesRef = useRef(nodes);
+  const edgesRef = useRef(edges);
+  nodesRef.current = nodes;
+  edgesRef.current = edges;
+
   const activeRules = Array.isArray(serverRuleStatus?.rules) ? serverRuleStatus.rules : [];
   const isActive = activeRules.length > 0 || Boolean(serverRuleStatus?.active);
   const liveLabel = liveStatus === 'live'
@@ -720,6 +738,10 @@ function CanvasFlowInner() {
         ? 'Connecting'
         : 'Offline';
 
+  useEffect(() => {
+    activityStore?.setRuleArmed(isActive);
+  }, [activityStore, isActive]);
+
   const nodeTypes = useMemo(
     () => ({
       dataSource: DataSourceNode,
@@ -728,6 +750,15 @@ function CanvasFlowInner() {
       source: DataSourceNode,
       filter: MathOperationNode,
       action: ActionTriggerNode,
+    }),
+    []
+  );
+
+  const edgeTypes = useMemo(
+    () => ({
+      smoothstep: GlowingFlowEdge,
+      default: GlowingFlowEdge,
+      glowingFlow: GlowingFlowEdge,
     }),
     []
   );
@@ -844,6 +875,36 @@ function CanvasFlowInner() {
   }, [subscribe, fetchIntegrations]);
 
   useEffect(() => {
+    if (typeof subscribe !== 'function' || !activityStore) return undefined;
+    const unsubFlow = subscribe('flow.trace', (payload) => {
+      if (!payload) return;
+      const waves = buildLiveFlowWaves(nodesRef.current, edgesRef.current, payload);
+      activityStore.playWaves(waves);
+    });
+    const unsubAlert = subscribe('alert', (alertPayload) => {
+      if (!alertPayload?.nodeId) return;
+      activityStore.pulseNode(alertPayload.nodeId, {
+        status: 'alert',
+        severity: alertPayload.severity || 'critical',
+        value: alertPayload.payload?.value ?? null,
+        metric: alertPayload.payload?.metric ?? null,
+        unit: alertPayload.payload?.unit ?? null,
+      });
+    });
+    const unsubTelemetry = subscribe('telemetry', (payload) => {
+      if (payload?.transport !== 'demo-stream' || !Array.isArray(payload.points)) return;
+      const localResult = evaluateLocalFlow(nodesRef.current, edgesRef.current, payload.points);
+      const waves = buildTraceWaves(nodesRef.current, edgesRef.current, localResult, { stepDelayMs: 90 });
+      activityStore.playWaves(waves);
+    });
+    return () => {
+      unsubFlow();
+      unsubAlert();
+      unsubTelemetry();
+    };
+  }, [subscribe, activityStore]);
+
+  useEffect(() => {
     if (ruleStatus) setServerRuleStatus(ruleStatus);
   }, [ruleStatus]);
 
@@ -941,6 +1002,7 @@ function CanvasFlowInner() {
   const loadTemplate = (templateKey) => {
     const template = PRESET_TEMPLATES[templateKey];
     if (!template) return;
+    activityStore?.clear({ resetCounts: true });
     setNodes(template.nodes);
     setEdges(template.edges);
     setGraphName(template.name);
@@ -952,6 +1014,7 @@ function CanvasFlowInner() {
 
   const newGraph = () => {
     if (!window.confirm('Clear the canvas and start a new graph?')) return;
+    activityStore?.clear({ resetCounts: true });
     setNodes([]);
     setEdges([]);
     setSelectedNodeId(null);
@@ -996,15 +1059,48 @@ function CanvasFlowInner() {
 
   const validateGraph = () => callCompiler('/api/graphs/validate', { graph: buildGraph() });
   const compileGraph = () => callCompiler('/api/graphs/compile', { graph: buildGraph() });
-  const simulateGraph = () =>
-    callCompiler('/api/graphs/simulate', {
-      graph: buildGraph(),
-      events: [
-        { deviceId: 'turbine-01', metric: 'temperature', value: 78, unit: 'C' },
-        { deviceId: 'turbine-01', metric: 'temperature', value: 82, unit: 'C' },
-        { deviceId: 'turbine-01', metric: 'temperature', value: 85, unit: 'C' },
-      ],
-    });
+  const simulateGraph = async () => {
+    const graph = buildGraph();
+    const source = nodes.find((n) => n.type === 'dataSource');
+    const deviceId = String(source?.data?.deviceId || 'turbine-01');
+    const metric = String(source?.data?.metric || 'temperature');
+    const unit = String(source?.data?.unit || 'C');
+    const events = [
+      { deviceId, metric, value: 78, unit },
+      { deviceId, metric, value: 82, unit },
+      { deviceId, metric, value: 85, unit },
+    ];
+
+    setBusy(true);
+    setCompileResult(null);
+    setOutputTab('output');
+    try {
+      const { res, json } = await request('/api/graphs/simulate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ graph, events }),
+      });
+      setCompileResult({ ok: res.ok, status: res.status, path: '/api/graphs/simulate', result: json });
+      if (res.ok && json.ok && activityStore) {
+        const waves = buildTraceWaves(nodes, edges, json, { stepDelayMs: 170 });
+        activityStore.playWaves(waves);
+      }
+    } catch (error) {
+      const localSim = evaluateLocalFlow(nodes, edges, events);
+      if (activityStore) {
+        const waves = buildTraceWaves(nodes, edges, localSim, { stepDelayMs: 170 });
+        activityStore.playWaves(waves);
+      }
+      setCompileResult({
+        ok: true,
+        status: 0,
+        path: 'local-simulator (offline fallback)',
+        result: { ...localSim, offlineFallback: true, detail: error.message },
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const activateGraph = async () => {
     const graph = buildGraph();
@@ -1098,6 +1194,10 @@ function CanvasFlowInner() {
         body: JSON.stringify(points),
       });
       setCompileResult({ ok: res.ok, status: res.status, path: '/api/telemetry/ingest', result: json });
+      if (res.ok && json.activeRules > 0 && liveStatus !== 'live' && activityStore) {
+        const localSim = evaluateLocalFlow(nodes, edges, points);
+        activityStore.playWaves(buildTraceWaves(nodes, edges, localSim, { stepDelayMs: 130 }));
+      }
     } catch (error) {
       setCompileResult({ ok: false, status: 0, path: '/api/telemetry/ingest', result: { error: 'Request failed', detail: error.message, apiBase: API_BASE } });
     } finally {
@@ -1175,6 +1275,7 @@ function CanvasFlowInner() {
         ...(edge.data && typeof edge.data === 'object' ? { data: edge.data } : {}),
       }));
 
+      activityStore?.clear({ resetCounts: true });
       setNodes(nextNodes);
       setEdges(nextEdges);
       if (item.graph.viewport && reactFlowInstance?.setViewport) {
@@ -1495,6 +1596,9 @@ function CanvasFlowInner() {
             onNodeClick={onNodeClick}
             onPaneClick={onPaneClick}
             nodeTypes={nodeTypes}
+            edgeTypes={edgeTypes}
+            connectionLineType="smoothstep"
+            connectionLineStyle={{ stroke: '#38bdf8', strokeWidth: 2.5, strokeDasharray: '6 4' }}
             deleteKeyCode={['Backspace', 'Delete']}
             fitView
           >
@@ -1513,6 +1617,32 @@ function CanvasFlowInner() {
             <Controls />
             <Panel position="top-left" className="hint-panel">
               Drag nodes from the palette or handles to connect. Press <strong>Delete/Backspace</strong> to remove. Activate to run rules in real-time.
+            </Panel>
+            <Panel position="bottom-center" className={`flow-hud-panel ${activityMeta.activeEdgeCount > 0 || activityMeta.activeNodeCount > 0 ? 'streaming' : ''}`}>
+              <span className={`flow-hud-dot ${activityMeta.fxEnabled ? (isActive ? 'armed' : 'ready') : 'muted'}`} />
+              <span className="flow-hud-status">
+                {!activityMeta.fxEnabled
+                  ? 'Flow FX Paused'
+                  : activityMeta.activeEdgeCount > 0
+                    ? `Streaming (${activityMeta.activeEdgeCount} wire${activityMeta.activeEdgeCount === 1 ? '' : 's'})`
+                    : isActive
+                      ? 'Pipeline Armed'
+                      : 'Flow FX Ready'}
+              </span>
+              <span className="flow-hud-count">{activityMeta.totalPulses} pulses</span>
+              <span className="flow-hud-legend" aria-hidden="true">
+                <span className="legend-item"><i className="legend-swatch data" />Data</span>
+                <span className="legend-item"><i className="legend-swatch alert" />Alert</span>
+                <span className="legend-item"><i className="legend-swatch filtered" />Filtered</span>
+              </span>
+              <button
+                type="button"
+                className="flow-hud-toggle"
+                onClick={() => activityStore?.setFxEnabled(!activityMeta.fxEnabled)}
+                title={activityMeta.fxEnabled ? 'Pause wire glow animations' : 'Enable wire glow animations'}
+              >
+                {activityMeta.fxEnabled ? 'FX On' : 'FX Off'}
+              </button>
             </Panel>
             <Panel position="top-right" className={`live-alert-panel ${alerts.length ? 'active' : ''}`}>
               <div className="live-alert-title">Live Alerts <span>{alerts.length}</span></div>
@@ -1665,7 +1795,9 @@ function CanvasFlowInner() {
 export default function CanvasPage() {
   return (
     <ReactFlowProvider>
-      <CanvasFlowInner />
+      <CanvasActivityProvider>
+        <CanvasFlowInner />
+      </CanvasActivityProvider>
     </ReactFlowProvider>
   );
 }

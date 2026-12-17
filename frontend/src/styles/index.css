@@ -2031,3 +2031,419 @@ button.danger:hover { background: #4f1e29; border-color: #8c3847; }
   overflow: auto;
   color: #cbd5e1;
 }
+
+/* ========================================================== */
+/* CANVAS VISUAL FEEDBACK: GLOWING WIRES, PACKETS & NODE PULSES */
+/* ========================================================== */
+
+.hint-panel {
+  background: rgba(11, 16, 32, 0.82);
+  border: 1px solid rgba(56, 189, 248, 0.2);
+  border-radius: 8px;
+  padding: 0.4rem 0.65rem;
+  font-size: 0.72rem;
+  color: #9fb2d6;
+  backdrop-filter: blur(8px);
+  max-width: 440px;
+}
+.hint-panel strong { color: #e2e8f0; }
+
+.live-alert-panel {
+  background: rgba(13, 20, 38, 0.86);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.55rem 0.75rem;
+  min-width: 210px;
+  max-width: 280px;
+  backdrop-filter: blur(10px);
+  transition: border-color 0.25s ease, box-shadow 0.25s ease;
+}
+.live-alert-panel.active {
+  border-color: rgba(244, 63, 94, 0.5);
+  box-shadow: 0 8px 24px rgba(244, 63, 94, 0.14);
+}
+.live-alert-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #cbd5e1;
+  margin-bottom: 0.25rem;
+}
+.live-alert-title span {
+  background: rgba(244, 63, 94, 0.18);
+  color: #fda4af;
+  border: 1px solid rgba(244, 63, 94, 0.35);
+  border-radius: 999px;
+  padding: 0.05rem 0.42rem;
+  font-size: 0.66rem;
+}
+.live-alert-message {
+  font-size: 0.78rem;
+  color: #f8fafc;
+  line-height: 1.35;
+}
+.live-alert-meta,
+.live-alert-empty {
+  font-size: 0.7rem;
+  color: var(--muted);
+  margin-top: 0.2rem;
+}
+
+/* Glowing Connection Wires */
+.glowing-flow-edge-group .flow-edge-base {
+  stroke: #3b5278;
+  stroke-width: 2;
+  stroke-linecap: round;
+  transition: stroke 0.25s ease, stroke-width 0.25s ease;
+}
+.glowing-flow-edge-group:hover .flow-edge-base {
+  stroke: #60a5fa;
+  stroke-width: 2.6;
+}
+.glowing-flow-edge-group.is-selected .flow-edge-base {
+  stroke: #7dd3fc;
+  stroke-width: 3;
+  filter: drop-shadow(0 0 6px rgba(56, 189, 248, 0.55));
+}
+
+.flow-edge-armed-current {
+  stroke: rgba(56, 189, 248, 0.35);
+  stroke-width: 2;
+  stroke-dasharray: 6 8;
+  stroke-linecap: round;
+  animation: flowDashSlow 2.4s linear infinite;
+  pointer-events: none;
+}
+
+.glowing-flow-edge-group.is-glowing.tone-data .flow-edge-base {
+  stroke: #38bdf8;
+  stroke-width: 2.8;
+}
+.glowing-flow-edge-group.is-glowing.tone-alert .flow-edge-base {
+  stroke: #34d399;
+  stroke-width: 2.8;
+}
+
+.flow-edge-halo {
+  stroke-width: 12;
+  stroke-linecap: round;
+  pointer-events: none;
+  animation: edgeGlowPulse 0.9s ease-out infinite alternate;
+}
+.flow-edge-halo.tone-data {
+  stroke: rgba(56, 189, 248, 0.24);
+  filter: drop-shadow(0 0 10px rgba(56, 189, 248, 0.7));
+}
+.flow-edge-halo.tone-alert {
+  stroke: rgba(52, 211, 153, 0.26);
+  filter: drop-shadow(0 0 10px rgba(52, 211, 153, 0.75));
+}
+
+.flow-edge-midglow {
+  stroke-width: 5.5;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+.flow-edge-midglow.tone-data {
+  stroke: rgba(125, 211, 252, 0.55);
+}
+.flow-edge-midglow.tone-alert {
+  stroke: rgba(110, 231, 183, 0.58);
+}
+
+.flow-edge-core {
+  stroke-width: 2.6;
+  stroke-dasharray: 10 8;
+  stroke-linecap: round;
+  pointer-events: none;
+  animation: flowDashFast 0.55s linear infinite;
+}
+.flow-edge-core.tone-data {
+  stroke: #e0f2fe;
+}
+.flow-edge-core.tone-alert {
+  stroke: #d1fae5;
+}
+
+/* Traveling light packets */
+.flow-packet-group {
+  pointer-events: none;
+  animation: packetFade 0.64s ease-out forwards;
+}
+.flow-packet-halo.tone-data {
+  fill: rgba(56, 189, 248, 0.45);
+}
+.flow-packet-halo.tone-alert {
+  fill: rgba(52, 211, 153, 0.5);
+}
+.flow-packet-core.tone-data {
+  fill: #f0f9ff;
+}
+.flow-packet-core.tone-alert {
+  fill: #ecfdf5;
+}
+
+/* Midpoint Live Value Badge on Wires */
+.flow-edge-badge {
+  position: absolute;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.14rem 0.44rem;
+  border-radius: 999px;
+  font-size: 0.66rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  background: rgba(9, 14, 28, 0.92);
+  border: 1px solid rgba(56, 189, 248, 0.6);
+  color: #e0f2fe;
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.35);
+  backdrop-filter: blur(6px);
+  z-index: 6;
+  animation: badgePop 0.2s ease-out;
+}
+.flow-edge-badge.tone-alert {
+  border-color: rgba(52, 211, 153, 0.65);
+  color: #d1fae5;
+  box-shadow: 0 0 14px rgba(52, 211, 153, 0.38);
+}
+.flow-edge-badge-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 6px currentColor;
+}
+.flow-edge-badge-count {
+  color: #93c5fd;
+  font-size: 0.6rem;
+}
+
+/* Node Live Flow Glow Feedback */
+.custom-node.data-source-node.node-flow-active {
+  border-color: #7dd3fc;
+  box-shadow:
+    0 0 0 2px rgba(56, 189, 248, 0.55),
+    0 0 28px rgba(56, 189, 248, 0.45),
+    0 12px 30px rgba(0, 0, 0, 0.45);
+}
+
+.custom-node.math-operation-node.node-flow-active {
+  border-color: #c084fc;
+  box-shadow:
+    0 0 0 2px rgba(168, 85, 247, 0.58),
+    0 0 28px rgba(168, 85, 247, 0.45),
+    0 12px 30px rgba(0, 0, 0, 0.45);
+}
+
+.custom-node.math-operation-node.node-flow-filtered {
+  border-color: #f59e0b;
+  box-shadow:
+    0 0 0 1.5px rgba(245, 158, 11, 0.45),
+    0 0 20px rgba(245, 158, 11, 0.25),
+    0 10px 26px rgba(0, 0, 0, 0.4);
+}
+
+.custom-node.action-trigger-node.node-flow-alert {
+  border-color: #34d399;
+  box-shadow:
+    0 0 0 2px rgba(52, 211, 153, 0.6),
+    0 0 32px rgba(16, 185, 129, 0.5),
+    0 12px 30px rgba(0, 0, 0, 0.45);
+  animation: alertNodePulse 0.8s ease-out;
+}
+.custom-node.action-trigger-node.node-flow-alert.flow-severity-critical {
+  border-color: #fb7185;
+  box-shadow:
+    0 0 0 2px rgba(244, 63, 94, 0.65),
+    0 0 34px rgba(244, 63, 94, 0.5),
+    0 12px 30px rgba(0, 0, 0, 0.45);
+}
+.custom-node.action-trigger-node.node-flow-alert.flow-severity-warning {
+  border-color: #fbbf24;
+  box-shadow:
+    0 0 0 2px rgba(245, 158, 11, 0.65),
+    0 0 32px rgba(245, 158, 11, 0.45),
+    0 12px 30px rgba(0, 0, 0, 0.45);
+}
+
+.custom-handle.handle-glow {
+  transform: scale(1.35);
+  box-shadow: 0 0 12px 3px rgba(125, 211, 252, 0.85);
+}
+
+.node-flow-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.64rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding: 0.12rem 0.42rem;
+  border-radius: 999px;
+  letter-spacing: 0.02em;
+  animation: badgePop 0.18s ease-out;
+}
+.data-source-node .custom-node-port-footer {
+  gap: 0.5rem;
+}
+.node-flow-chip .chip-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 6px currentColor;
+}
+.node-flow-chip.chip-data {
+  background: rgba(14, 165, 233, 0.18);
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  color: #7dd3fc;
+}
+.node-flow-chip.chip-math {
+  background: rgba(139, 92, 246, 0.22);
+  border: 1px solid rgba(192, 132, 252, 0.5);
+  color: #e9d5ff;
+}
+.node-flow-chip.chip-filtered {
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  color: #fcd34d;
+}
+.node-flow-chip.chip-alert {
+  background: rgba(16, 185, 129, 0.2);
+  border: 1px solid rgba(52, 211, 153, 0.55);
+  color: #a7f3d0;
+}
+.flow-severity-critical .node-flow-chip.chip-alert {
+  background: rgba(244, 63, 94, 0.2);
+  border-color: rgba(251, 113, 133, 0.6);
+  color: #fecdd3;
+}
+
+/* Flow HUD Panel on Canvas */
+.flow-hud-panel {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.35rem 0.65rem;
+  border-radius: 999px;
+  background: rgba(11, 16, 32, 0.88);
+  border: 1px solid #263354;
+  backdrop-filter: blur(10px);
+  font-size: 0.72rem;
+  color: #cbd5e1;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+.flow-hud-panel.streaming {
+  border-color: rgba(56, 189, 248, 0.55);
+  box-shadow: 0 0 20px rgba(56, 189, 248, 0.22);
+}
+.flow-hud-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #64748b;
+}
+.flow-hud-dot.ready {
+  background: #38bdf8;
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.7);
+}
+.flow-hud-dot.armed {
+  background: #34d399;
+  box-shadow: 0 0 8px rgba(52, 211, 153, 0.85);
+  animation: pulse-green 1.8s infinite;
+}
+.flow-hud-status {
+  font-weight: 600;
+  color: #f1f5f9;
+}
+.flow-hud-count {
+  font-variant-numeric: tabular-nums;
+  color: #93c5fd;
+  padding-left: 0.45rem;
+  border-left: 1px solid #263354;
+}
+.flow-hud-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding-left: 0.45rem;
+  border-left: 1px solid #263354;
+  color: #94a3b8;
+  font-size: 0.68rem;
+}
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.legend-swatch {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.legend-swatch.data {
+  background: #38bdf8;
+  box-shadow: 0 0 6px #38bdf8;
+}
+.legend-swatch.alert {
+  background: #34d399;
+  box-shadow: 0 0 6px #34d399;
+}
+.legend-swatch.filtered {
+  background: #f59e0b;
+  box-shadow: 0 0 6px #f59e0b;
+}
+.flow-hud-toggle {
+  padding: 0.16rem 0.48rem;
+  font-size: 0.68rem;
+  border-radius: 999px;
+  background: #172340;
+  border-color: #2e4473;
+  color: #bae6fd;
+}
+.flow-hud-toggle:hover {
+  border-color: #38bdf8;
+  background: #1d2d52;
+}
+
+@media (max-width: 640px) {
+  .flow-hud-legend {
+    display: none;
+  }
+}
+
+@keyframes flowDashSlow {
+  from { stroke-dashoffset: 28; }
+  to { stroke-dashoffset: 0; }
+}
+@keyframes flowDashFast {
+  from { stroke-dashoffset: 36; }
+  to { stroke-dashoffset: 0; }
+}
+@keyframes edgeGlowPulse {
+  from { opacity: 0.72; }
+  to { opacity: 1; }
+}
+@keyframes packetFade {
+  0% { opacity: 0; }
+  12% { opacity: 1; }
+  82% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@keyframes badgePop {
+  from { opacity: 0; transform: scale(0.9); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes alertNodePulse {
+  0% { transform: scale(1); }
+  35% { transform: scale(1.02); }
+  100% { transform: scale(1); }
+}

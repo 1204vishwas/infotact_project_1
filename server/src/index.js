@@ -14,6 +14,7 @@ import { createTelemetryHub } from './ws/telemetryHub.js';
 import { eventBus } from './services/eventBus.js';
 import { ruleEngine } from './services/ruleEngine.js';
 import { initAlertService } from './services/alertService.js';
+import { initFlowTraceService } from './services/flowTraceService.js';
 import { verifyToken } from './services/authService.js';
 import { evaluateLiveTelemetry } from './services/telemetryProcessor.js';
 
@@ -63,10 +64,12 @@ const hub = createTelemetryHub(server, {
 });
 
 initAlertService();
+const stopFlowTraceService = initFlowTraceService();
 
 eventBus.on('telemetry', (payload) => hub.broadcast('telemetry', payload));
 eventBus.on('alert', (alert) => hub.broadcast('alert', alert, { ownerId: alert.ownerId }));
 eventBus.on('alert.delivery', (payload) => hub.broadcast('alert.delivery', payload, { ownerId: payload.ownerId }));
+eventBus.on('flow.trace', (payload) => hub.broadcast('flow.trace', payload, { ownerId: payload.ownerId }));
 eventBus.on('rule.status', (status) => hub.broadcast('rule.status', status));
 
 ruleEngine.on('activated', (status) => eventBus.emit('rule.status', status));
@@ -90,6 +93,7 @@ async function start() {
 
 async function shutdown(signal) {
   console.log(`\n[server] ${signal} received, shutting down...`);
+  stopFlowTraceService();
   ruleEngine.stopAll({ emit: false });
   await hub.close();
   await new Promise((resolve) => server.close(resolve));
