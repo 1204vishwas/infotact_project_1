@@ -1,5 +1,14 @@
 import React, { memo } from 'react';
 import { Handle, Position } from 'reactflow';
+import { useCanvasActivityMeta, useNodeActivity } from '../context/CanvasActivityContext';
+
+function formatNodeValue(value, unit) {
+  if (value === null || value === undefined || value === '') return null;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  const text = Math.abs(n) >= 100 ? n.toFixed(1) : n.toFixed(2).replace(/\.00$/, '');
+  return unit ? `${text} ${unit}` : text;
+}
 
 function getKindConfig(kind) {
   switch (kind) {
@@ -16,9 +25,21 @@ function getKindConfig(kind) {
 export const DataSourceNode = memo(function DataSourceNode({ id, data = {}, selected }) {
   const { label, kind = 'sensor', deviceId, metric, unit, status = 'streaming' } = data;
   const kindConfig = getKindConfig(kind);
+  const activity = useNodeActivity(id);
+  const meta = useCanvasActivityMeta();
+  const isFlowActive = Boolean(meta.fxEnabled && activity?.active);
+  const liveValue = formatNodeValue(activity?.value, activity?.unit || unit);
 
   return (
-    <div className={`node-card source custom-node data-source-node ${selected ? 'selected' : ''}`}>
+    <div
+      className={[
+        'node-card source custom-node data-source-node',
+        selected ? 'selected' : '',
+        isFlowActive ? 'node-flow-active' : '',
+      ]
+        .filter(Boolean)
+        .join(' ')}
+    >
       {/* Node Header */}
       <div className="custom-node-header">
         <div className="custom-node-type-wrap">
@@ -60,11 +81,18 @@ export const DataSourceNode = memo(function DataSourceNode({ id, data = {}, sele
 
       {/* Output Port Footer */}
       <div className="custom-node-port-footer port-right">
+        {isFlowActive && liveValue ? (
+          <span className="node-flow-chip chip-data">
+            <span className="chip-dot" />
+            {liveValue}
+            {activity?.totalCount > 0 ? ` · ${activity.totalCount} pkt` : ''}
+          </span>
+        ) : null}
         <span className="port-tag">Telemetry Out ➔</span>
         <Handle
           type="source"
           position={Position.Right}
-          className="custom-handle source-handle"
+          className={`custom-handle source-handle ${isFlowActive ? 'handle-glow' : ''}`}
           title="Telemetry stream output"
         />
       </div>

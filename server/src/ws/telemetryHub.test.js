@@ -6,6 +6,7 @@ import { createTelemetryHub } from './telemetryHub.js';
 import { ruleEngine } from '../services/ruleEngine.js';
 import { eventBus } from '../services/eventBus.js';
 import { initAlertService } from '../services/alertService.js';
+import { initFlowTraceService } from '../services/flowTraceService.js';
 import { signToken, verifyToken } from '../services/authService.js';
 import { evaluateLiveTelemetry } from '../services/telemetryProcessor.js';
 
@@ -105,12 +106,15 @@ async function setupServer({ withEvaluator = true } = {}) {
   });
 
   const stopAlertService = initAlertService();
+  const stopFlowTraceService = initFlowTraceService({ flushMs: 5 });
   const onTelemetryBus = (payload) => hub.broadcast('telemetry', payload);
   const onAlertBus = (alert) => hub.broadcast('alert', alert, { ownerId: alert.ownerId });
+  const onFlowTraceBus = (payload) => hub.broadcast('flow.trace', payload, { ownerId: payload.ownerId });
   const onStatusBus = (status) => hub.broadcast('rule.status', status);
 
   eventBus.on('telemetry', onTelemetryBus);
   eventBus.on('alert', onAlertBus);
+  eventBus.on('flow.trace', onFlowTraceBus);
   eventBus.on('rule.status', onStatusBus);
 
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -120,8 +124,10 @@ async function setupServer({ withEvaluator = true } = {}) {
   const teardown = async () => {
     ruleEngine.stopAll({ emit: false });
     stopAlertService();
+    stopFlowTraceService();
     eventBus.off('telemetry', onTelemetryBus);
     eventBus.off('alert', onAlertBus);
+    eventBus.off('flow.trace', onFlowTraceBus);
     eventBus.off('rule.status', onStatusBus);
     await hub.close();
     await new Promise((resolve) => server.close(resolve));
@@ -274,6 +280,36 @@ test('rejects unauthenticated WebSocket connections and reports invalid telemetr
     assert.match(errMsg.payload.error, /No valid telemetry points/i);
   } finally {
     try { authed?.close(); } catch {}
+    await teardown();
+  }
+});
+
+test('broadcasts coalesced flow.trace frames with traversed nodes and edges', async () => {
+  const { wsBase, teardown } = await setupServer();
+  const user = { _id: 'trace-user', email: 'trace@nexusflow.io', name: 'Trace User' };
+  const token = signToken(user);
+  let client;
+
+  try {
+    ruleEngine.activate(
+      buildMovingAverageThresholdGraph({ id: 'flow', deviceId: 'turbine-99', windowSize: 1, threshold: 80 }),
+      { graphId: 'g-flow', name: 'Flow Rule', ownerId: user._id, ownerEmail: user.email }
+    );
+
+    ({ socket: client } = await connectWs(`${wsBase}?token=${encodeURIComponent(token)}`));
+    const flowPromise = waitForMessage(client, (m) => m.type === 'flow.trace');
+
+    client.send(JSON.stringify({
+      type: 'telemetry',
+      payload: { deviceId: 'turbine-99', metric: 'temperature', value: 95, unit: 'C' },
+    }));
+
+    const flowFrame = await flowPromise;
+    assert.equal(flowFrame.payload.graphId, 'g-flow');
+    const edgeIds = flowFrame.payload.edges.map((e) => e.edgeId);
+    assert.deepEqual(edgeIds, ['flow-e1', 'flow-e2', 'flow-e3']);
+  } finally {
+    try { client?.close(); } catch {}
     await teardown();
   }
 });

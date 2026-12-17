@@ -642,10 +642,12 @@ export class RxJSRuntime {
     this.nodeIds = graph.nodes.map((n) => n.id);
     this.sourceNodeIds = graph.nodes.filter((n) => isSourceType(n.type)).map((n) => n.id);
     this.actionNodeIds = graph.nodes.filter((n) => isActionType(n.type)).map((n) => n.id);
+    this.edges = Array.isArray(graph.edges) ? graph.edges : [];
 
     this.ingress$ = new Subject();
     this.actions$ = new Subject();
     this.traces$ = new Subject();
+    this.edgeTraces$ = new Subject();
     this.errors$ = new Subject();
 
     this.nodeInputs = new Map();
@@ -720,18 +722,50 @@ export class RxJSRuntime {
     }
 
     // Wire edges: upstream output -> downstream input
-    for (const [sourceId, targets] of this.outgoing.entries()) {
-      const out$ = this.nodeStreams.get(sourceId);
-      if (!out$) continue;
-      for (const targetId of targets) {
-        const in$ = this.nodeInputs.get(targetId);
-        if (!in$) continue;
+    if (this.edges.length > 0) {
+      for (const edge of this.edges) {
+        const out$ = this.nodeStreams.get(edge.source);
+        const in$ = this.nodeInputs.get(edge.target);
+        if (!out$ || !in$) continue;
         this.subscriptions.push(
           out$.subscribe({
-            next: (evt) => in$.next(evt),
-            error: (err) => this.errors$.next({ sourceId, targetId, error: err.message, at: new Date().toISOString() }),
+            next: (evt) => {
+              this.edgeTraces$.next({
+                edgeId: edge.id,
+                sourceId: edge.source,
+                targetId: edge.target,
+                at: new Date().toISOString(),
+                event: evt,
+              });
+              in$.next(evt);
+            },
+            error: (err) => this.errors$.next({ sourceId: edge.source, targetId: edge.target, edgeId: edge.id, error: err.message, at: new Date().toISOString() }),
           })
         );
+      }
+    } else {
+      for (const [sourceId, targets] of this.outgoing.entries()) {
+        const out$ = this.nodeStreams.get(sourceId);
+        if (!out$) continue;
+        for (const targetId of targets) {
+          const in$ = this.nodeInputs.get(targetId);
+          if (!in$) continue;
+          this.subscriptions.push(
+            out$.subscribe({
+              next: (evt) => {
+                this.edgeTraces$.next({
+                  edgeId: `e-${sourceId}-${targetId}`,
+                  sourceId,
+                  targetId,
+                  at: new Date().toISOString(),
+                  event: evt,
+                });
+                in$.next(evt);
+              },
+              error: (err) => this.errors$.next({ sourceId, targetId, error: err.message, at: new Date().toISOString() }),
+            })
+          );
+        }
       }
     }
 
@@ -815,6 +849,7 @@ export class RxJSRuntime {
     try { this.ingress$.complete(); } catch {}
     try { this.actions$.complete(); } catch {}
     try { this.traces$.complete(); } catch {}
+    try { this.edgeTraces$.complete(); } catch {}
     try { this.errors$.complete(); } catch {}
   }
 }
@@ -912,13 +947,15 @@ export function simulateGraph(input, events = [], options = {}) {
       warnings: compiled.warnings,
       actions: [],
       trace: [],
-      stats: { eventsIn: 0, actionsOut: 0, traceCount: 0, durationMs: 0 },
+      edgeTraces: [],
+      stats: { eventsIn: 0, actionsOut: 0, traceCount: 0, edgeTraceCount: 0, durationMs: 0 },
     };
   }
 
   const runtime = compiled.runtimeFactory();
   const actions = [];
   const trace = [];
+  const edgeTraces = [];
   const traceLimit = Math.max(0, Math.min(toNumber(options.traceLimit, 200), 5000));
   const maxActions = Math.max(1, Math.min(toNumber(options.maxActions, 1000), 10000));
 
@@ -937,6 +974,13 @@ export function simulateGraph(input, events = [], options = {}) {
     runtime.traces$.subscribe({
       next: (t) => {
         if (trace.length < traceLimit) trace.push(t);
+      },
+    })
+  );
+  subs.push(
+    runtime.edgeTraces$.subscribe({
+      next: (et) => {
+        if (edgeTraces.length < traceLimit) edgeTraces.push(et);
       },
     })
   );
@@ -967,10 +1011,12 @@ export function simulateGraph(input, events = [], options = {}) {
     compiled: compiled.compiled,
     actions,
     trace,
+    edgeTraces,
     stats: {
       eventsIn: list.length,
       actionsOut: actions.length,
       traceCount: trace.length,
+      edgeTraceCount: edgeTraces.length,
       durationMs,
     },
   };

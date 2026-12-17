@@ -1,5 +1,14 @@
 import React, { memo } from 'react';
 import { Handle, Position } from 'reactflow';
+import { useCanvasActivityMeta, useNodeActivity } from '../context/CanvasActivityContext';
+
+function formatNodeValue(value, unit) {
+  if (value === null || value === undefined || value === '') return null;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  const text = Math.abs(n) >= 100 ? n.toFixed(1) : n.toFixed(2).replace(/\.00$/, '');
+  return unit ? `${text} ${unit}` : text;
+}
 
 function getMathConfig(kind = 'threshold') {
   switch (kind) {
@@ -212,14 +221,29 @@ function describeLegacy(data) {
 export const MathOperationNode = memo(function MathOperationNode({ id, data = {}, selected }) {
   const { label, kind = 'threshold', field } = data;
   const config = getMathConfig(kind);
+  const activity = useNodeActivity(id);
+  const meta = useCanvasActivityMeta();
+  const isFlowActive = Boolean(meta.fxEnabled && activity?.active);
+  const isFiltered = Boolean(isFlowActive && activity?.status === 'filtered');
+  const isPassed = Boolean(isFlowActive && activity?.status !== 'filtered');
+  const liveValue = formatNodeValue(activity?.value, activity?.unit);
 
   return (
-    <div className={`node-card filter custom-node math-operation-node ${selected ? 'selected' : ''}`}>
+    <div
+      className={[
+        'node-card filter custom-node math-operation-node',
+        selected ? 'selected' : '',
+        isPassed ? 'node-flow-active' : '',
+        isFiltered ? 'node-flow-filtered' : '',
+      ]
+        .filter(Boolean)
+        .join(' ')}
+    >
       {/* Target (Input) Handle */}
       <Handle
         type="target"
         position={Position.Left}
-        className="custom-handle target-handle"
+        className={`custom-handle target-handle ${isFlowActive ? 'handle-glow' : ''}`}
         title="Input stream to transform"
       />
 
@@ -259,6 +283,18 @@ export const MathOperationNode = memo(function MathOperationNode({ id, data = {}
       {/* Dual Port Footer */}
       <div className="custom-node-port-footer dual-port">
         <span className="port-tag port-in">➔ In</span>
+        {isPassed && liveValue ? (
+          <span className="node-flow-chip chip-math">
+            <span className="chip-dot" />
+            {liveValue}
+          </span>
+        ) : null}
+        {isFiltered ? (
+          <span className="node-flow-chip chip-filtered">
+            <span className="chip-dot" />
+            Filtered
+          </span>
+        ) : null}
         <span className="port-tag port-out">Out ➔</span>
       </div>
 
@@ -266,7 +302,7 @@ export const MathOperationNode = memo(function MathOperationNode({ id, data = {}
       <Handle
         type="source"
         position={Position.Right}
-        className="custom-handle source-handle"
+        className={`custom-handle source-handle ${isPassed ? 'handle-glow' : ''}`}
         title="Transformed stream output"
       />
     </div>

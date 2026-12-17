@@ -157,6 +157,13 @@ export function useRealtime(token) {
           return;
         }
 
+        if (message.type === 'flow.trace') {
+          if (message.payload) {
+            emitToSubscribers('flow.trace', message.payload, message);
+          }
+          return;
+        }
+
         if (message.type === 'telemetry.ack') {
           setLastAck(message.payload);
           setLastError(null);
