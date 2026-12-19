@@ -1,10 +1,14 @@
 import { Router } from 'express';
 import {
+  benchmarkExpressionHandler,
+  compileExpressionHandler,
   compileGraphHandler,
   deactivateGraphHandler,
   getActiveGraphHandler,
+  getGraphMetricsHandler,
   simulateGraphHandler,
   validateGraphHandler,
+  validateScriptHandler,
 } from '../controllers/graphController.js';
 import {
   activateSavedGraph,
@@ -25,6 +29,10 @@ graphRouter.post('/validate', validateGraphHandler);
 graphRouter.post('/compile', optionalAuth, compileGraphHandler);
 graphRouter.post('/simulate', simulateGraphHandler);
 graphRouter.get('/active', getActiveGraphHandler);
+graphRouter.get('/metrics', getGraphMetricsHandler);
+graphRouter.post('/expression/compile', compileExpressionHandler);
+graphRouter.post('/script/validate', validateScriptHandler);
+graphRouter.post('/benchmark', benchmarkExpressionHandler);
 graphRouter.post('/deactivate', requireAuth, deactivateGraphHandler);
 
 graphRouter.get('/saved', requireAuth, listSavedGraphs);

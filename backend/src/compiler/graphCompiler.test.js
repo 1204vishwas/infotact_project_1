@@ -465,3 +465,116 @@ test('RxJS Engine: simulateGraph emits edgeTraces only for traversed wires', () 
   );
   assert.equal(passed.stats.edgeTraceCount, 2);
 });
+
+test('Dynamic Rule Engine: compiles and runs WASM expression transform + filter pipeline with metrics', () => {
+  const graph = {
+    nodes: [
+      { id: 's1', type: 'dataSource', position: { x: 0, y: 0 }, data: { deviceId: 'turbine-01', metric: 'temperature' } },
+      {
+        id: 'expr-scale',
+        type: 'mathOperation',
+        position: { x: 150, y: 0 },
+        data: { kind: 'expression', mode: 'transform', expression: 'value * 1.8 + 32', outputField: 'value' },
+      },
+      {
+        id: 'expr-filter',
+        type: 'mathOperation',
+        position: { x: 300, y: 0 },
+        data: { kind: 'expression', mode: 'filter', expression: 'value >= 194' },
+      },
+      {
+        id: 'act',
+        type: 'actionTrigger',
+        position: { x: 450, y: 0 },
+        data: { kind: 'alert', message: 'Hot: {deviceId}={value}' },
+      },
+    ],
+    edges: [
+      { id: 'e1', source: 's1', target: 'expr-scale' },
+      { id: 'e2', source: 'expr-scale', target: 'expr-filter' },
+      { id: 'e3', source: 'expr-filter', target: 'act' },
+    ],
+  };
+
+  const compiled = compileGraph(graph);
+  assert.equal(compiled.ok, true);
+  assert.equal(compiled.compiled.engine, 'rxjs+wasm');
+  assert.ok(compiled.compiled.engines.includes('wasm'));
+  const scaleMeta = compiled.compiled.nodes.find((n) => n.id === 'expr-scale');
+  assert.equal(scaleMeta.engine, 'wasm');
+  assert.ok(scaleMeta.wasmBytes > 50);
+
+  const sim = simulateGraph(graph, [
+    { deviceId: 'turbine-01', metric: 'temperature', value: 80 },  // 176 F -> dropped
+    { deviceId: 'turbine-01', metric: 'temperature', value: 100 }, // 212 F -> fires
+  ]);
+  assert.equal(sim.ok, true);
+  assert.equal(sim.actions.length, 1);
+  assert.equal(sim.actions[0].payload.value, 212);
+  assert.equal(sim.metrics.nodes['expr-scale'].evaluations, 2);
+  assert.equal(sim.metrics.nodes['expr-filter'].dropped, 1);
+  assert.equal(sim.metrics.nodes['expr-filter'].passed, 1);
+});
+
+test('Dynamic Rule Engine: runs AST fallback for string expressions and sandboxed JS scripts', () => {
+  const graph = {
+    nodes: [
+      { id: 's1', type: 'dataSource', position: { x: 0, y: 0 }, data: { deviceId: '*', metric: '*' } },
+      {
+        id: 'expr-str',
+        type: 'mathOperation',
+        position: { x: 150, y: 0 },
+        data: { kind: 'expression', mode: 'filter', expression: 'startsWith(deviceId, "turb-")' },
+      },
+      {
+        id: 'script-1',
+        type: 'mathOperation',
+        position: { x: 300, y: 0 },
+        data: {
+          kind: 'script',
+          code: 'state.hits = (state.hits || 0) + 1; if (event.value < 50) return false; return { ...event, hits: state.hits };',
+          timeoutMs: 20,
+        },
+      },
+      { id: 'act', type: 'actionTrigger', position: { x: 450, y: 0 }, data: { kind: 'log', message: 'Script alert {value}' } },
+    ],
+    edges: [
+      { id: 'e1', source: 's1', target: 'expr-str' },
+      { id: 'e2', source: 'expr-str', target: 'script-1' },
+      { id: 'e3', source: 'script-1', target: 'act' },
+    ],
+  };
+
+  const sim = simulateGraph(graph, [
+    { deviceId: 'pump-01', metric: 'temp', value: 99 },  // dropped by expr-str
+    { deviceId: 'turb-01', metric: 'temp', value: 30 },  // dropped by script-1 (hits=1)
+    { deviceId: 'turb-01', metric: 'temp', value: 85 },  // fires (hits=2)
+  ]);
+  assert.equal(sim.ok, true);
+  assert.equal(sim.compiled.nodes.find((n) => n.id === 'expr-str').engine, 'ast');
+  assert.equal(sim.compiled.nodes.find((n) => n.id === 'script-1').engine, 'vm-sandbox');
+  assert.equal(sim.actions.length, 1);
+  assert.equal(sim.actions[0].payload.hits, 2);
+});
+
+test('validateGraph: catches invalid expressions and unsafe scripts before activation', () => {
+  const badExpr = validateGraph({
+    nodes: [
+      { id: 's1', type: 'dataSource', data: { deviceId: '*', metric: '*' } },
+      { id: 'm1', type: 'mathOperation', data: { kind: 'expression', expression: 'exec("rm -rf /")' } },
+    ],
+    edges: [{ id: 'e1', source: 's1', target: 'm1' }],
+  });
+  assert.equal(badExpr.ok, false);
+  assert.ok(badExpr.errors.some((e) => /Expression error on node "m1"/.test(e)));
+
+  const badScript = validateGraph({
+    nodes: [
+      { id: 's1', type: 'dataSource', data: { deviceId: '*', metric: '*' } },
+      { id: 'm2', type: 'mathOperation', data: { kind: 'script', code: 'return process.env;' } },
+    ],
+    edges: [{ id: 'e1', source: 's1', target: 'm2' }],
+  });
+  assert.equal(badScript.ok, false);
+  assert.ok(badScript.errors.some((e) => /Script error on node "m2"/.test(e)));
+});
