@@ -429,6 +429,8 @@ function NodeConfigPanel({ node, onChange, onTestIntegration, testBusy, testResu
               <option value="rateOfChange">Rate of Change (dv/dt)</option>
               <option value="min">Minimum Accumulator</option>
               <option value="max">Maximum Accumulator</option>
+              <option value="expression">Custom Expression (WASM / AST)</option>
+              <option value="script">Sandboxed Script (Isolated VM)</option>
               <option value="passthrough">Passthrough</option>
             </select>
           </div>
@@ -490,6 +492,88 @@ function NodeConfigPanel({ node, onChange, onTestIntegration, testBusy, testResu
           {data.kind === 'delta' && <div className="config-note">Emits change from previous value (adds <code>delta</code>).</div>}
           {data.kind === 'rateOfChange' && <div className="config-note">Calculates first derivative per second (adds <code>rateOfChange</code>).</div>}
           {(data.kind === 'min' || data.kind === 'max') && <div className="config-note">Tracks historic running {data.kind === 'min' ? 'minimum' : 'maximum'} value.</div>}
+          {data.kind === 'expression' && (
+            <>
+              <div className="config-row">
+                <label>Expression Formula</label>
+                <textarea
+                  rows={3}
+                  style={{ fontFamily: 'monospace', fontSize: '0.8rem' }}
+                  placeholder="value > 80 && delta > 5 ? value * 1.15 : value"
+                  value={data.expression || ''}
+                  onChange={(e) => update({ expression: e.target.value })}
+                />
+              </div>
+              <div className="config-row two-col">
+                <div>
+                  <label>Mode</label>
+                  <select value={data.mode || 'transform'} onChange={(e) => update({ mode: e.target.value })}>
+                    <option value="transform">Transform (assign field)</option>
+                    <option value="filter">Filter (drop if falsy)</option>
+                  </select>
+                </div>
+                <div>
+                  <label>Output Field</label>
+                  <input
+                    value={data.outputField || 'value'}
+                    disabled={data.mode === 'filter'}
+                    onChange={(e) => update({ outputField: e.target.value })}
+                  />
+                </div>
+              </div>
+              <div className="config-row" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <input
+                  id={`force-ast-${node.id}`}
+                  type="checkbox"
+                  checked={Boolean(data.forceAst)}
+                  onChange={(e) => update({ forceAst: e.target.checked })}
+                />
+                <label htmlFor={`force-ast-${node.id}`} style={{ margin: 0 }}>Force safe AST interpreter (skip WASM)</label>
+              </div>
+              <div className="config-note">
+                Pure numeric/boolean expressions auto-compile to WebAssembly bytecode (<code>eval</code> + batch linear memory). String rules run on the safe zero-<code>eval</code> AST engine.
+              </div>
+            </>
+          )}
+          {data.kind === 'script' && (
+            <>
+              <div className="config-row">
+                <label>Rule Script Body (JS)</label>
+                <textarea
+                  rows={5}
+                  style={{ fontFamily: 'monospace', fontSize: '0.78rem' }}
+                  placeholder={'state.count = (state.count || 0) + 1;\nif (event.value <= 75) return false;\nreturn { ...event, alertCount: state.count };'}
+                  value={data.code || ''}
+                  onChange={(e) => update({ code: e.target.value })}
+                />
+              </div>
+              <div className="config-row two-col">
+                <div>
+                  <label>Timeout (ms)</label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="250"
+                    value={data.timeoutMs ?? 15}
+                    onChange={(e) => update({ timeoutMs: toNumberOr(e.target.value, 15) })}
+                  />
+                </div>
+                <div>
+                  <label>Max Errors (Breaker)</label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="1000"
+                    value={data.maxErrors ?? 10}
+                    onChange={(e) => update({ maxErrors: toNumberOr(e.target.value, 10) })}
+                  />
+                </div>
+              </div>
+              <div className="config-note">
+                Runs in an isolated <code>node:vm</code> realm with no I/O, timers, or <code>eval</code>. Return <code>false</code>/<code>null</code> to drop, a number to update <code>value</code>, or an object to merge.
+              </div>
+            </>
+          )}
           {data.kind === 'passthrough' && <div className="config-note">Passes events through unchanged.</div>}
         </>
       )}

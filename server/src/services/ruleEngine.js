@@ -207,6 +207,29 @@ class RuleEngine extends EventEmitter {
     });
   }
 
+  getMetrics() {
+    const runtimes = {};
+    let totalEvaluations = 0;
+    let totalErrors = 0;
+    for (const [runtimeId, record] of this.runtimes.entries()) {
+      const m = record.runtime.getMetrics?.() || { totalEvaluations: 0, totalErrors: 0, avgLatencyUs: 0, nodes: {} };
+      totalEvaluations += m.totalEvaluations;
+      totalErrors += m.totalErrors;
+      runtimes[runtimeId] = {
+        name: record.name,
+        graphId: record.graphId,
+        engines: record.compiled?.compiled?.engines || ['rxjs'],
+        ...m,
+      };
+    }
+    return {
+      activeRules: this.runtimes.size,
+      totalEvaluations,
+      totalErrors,
+      runtimes,
+    };
+  }
+
   getStatus() {
     const rules = [...this.runtimes.values()].map((record) => ({
       runtimeId: record.runtimeId,
@@ -216,6 +239,8 @@ class RuleEngine extends EventEmitter {
       ownerEmail: record.ownerEmail,
       activatedAt: record.activatedAt,
       nodeCount: record.runtime.nodeIds.length,
+      engines: record.compiled?.compiled?.engines || ['rxjs'],
+      metrics: record.runtime.getMetrics?.() || null,
       summary: record.compiled.summary,
       activeGraph: {
         nodeIds: record.runtime.nodeIds,

@@ -10,7 +10,7 @@ function formatNodeValue(value, unit) {
   return unit ? `${text} ${unit}` : text;
 }
 
-function getMathConfig(kind = 'threshold') {
+function getMathConfig(kind = 'threshold', data = {}) {
   switch (kind) {
     case 'movingAverage':
       return {
@@ -68,6 +68,22 @@ function getMathConfig(kind = 'threshold') {
         badge: 'Extremum',
         categoryClass: 'badge-max',
         typeTag: 'Upper Bound',
+      };
+    case 'expression':
+      return {
+        label: 'Expression',
+        icon: '🚀',
+        badge: 'Dynamic DSL',
+        categoryClass: 'badge-expression',
+        typeTag: data?.forceAst ? 'AST' : 'WASM/AST',
+      };
+    case 'script':
+      return {
+        label: 'Custom Script',
+        icon: '🛡️',
+        badge: 'Isolated VM',
+        categoryClass: 'badge-script',
+        typeTag: 'SANDBOX',
       };
     case 'passthrough':
       return {
@@ -196,6 +212,40 @@ function renderFormula(data) {
     );
   }
 
+  if (kind === 'expression') {
+    const expr = String(data.expression || '').trim() || 'value';
+    const mode = data.mode === 'filter' ? 'filter' : 'transform';
+    return (
+      <div className="math-formula-box">
+        <div className="formula-expr" style={{ fontSize: '0.72rem', wordBreak: 'break-word' }}>
+          <span className="formula-fn">{mode === 'filter' ? 'IF ' : `${data.outputField || 'value'} = `}</span>
+          <span className="formula-var">{expr.length > 52 ? `${expr.slice(0, 52)}…` : expr}</span>
+        </div>
+        <div className="formula-sub">
+          {data.forceAst ? 'Safe AST interpreter' : 'Auto-compiles numeric rules to WASM'}
+        </div>
+      </div>
+    );
+  }
+
+  if (kind === 'script') {
+    const code = String(data.code || '').trim();
+    const firstLine = code.split('\n')[0] || 'return event;';
+    return (
+      <div className="math-formula-box">
+        <div className="formula-expr" style={{ fontSize: '0.7rem', wordBreak: 'break-word' }}>
+          <span className="formula-fn">vm</span>
+          <span className="formula-paren">(</span>
+          <span className="formula-var">{firstLine.length > 40 ? `${firstLine.slice(0, 40)}…` : firstLine}</span>
+          <span className="formula-paren">)</span>
+        </div>
+        <div className="formula-sub">
+          Timeout {data.timeoutMs ?? 15}ms · Max errors {data.maxErrors ?? 10}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="math-formula-box">
       <div className="formula-expr">
@@ -214,13 +264,15 @@ function describeLegacy(data) {
   if (kind === 'delta') return 'Delta · change from previous';
   if (kind === 'rateOfChange') return 'Rate of Change · units/sec';
   if (kind === 'min' || kind === 'max') return `${kind.toUpperCase()} accumulator`;
+  if (kind === 'expression') return `Expression (${data.forceAst ? 'AST' : 'WASM/AST'}) · ${data.expression || 'value'}`;
+  if (kind === 'script') return `Sandboxed script · timeout ${data.timeoutMs ?? 15}ms`;
   if (kind === 'passthrough') return 'Passthrough';
   return `Math · ${kind}`;
 }
 
 export const MathOperationNode = memo(function MathOperationNode({ id, data = {}, selected }) {
   const { label, kind = 'threshold', field } = data;
-  const config = getMathConfig(kind);
+  const config = getMathConfig(kind, data);
   const activity = useNodeActivity(id);
   const meta = useCanvasActivityMeta();
   const isFlowActive = Boolean(meta.fxEnabled && activity?.active);

@@ -49,6 +49,17 @@ NexusFlow provides two cohesive subsystems tailored for edge-to-cloud IoT workfl
   - **Action Triggers & Message Templating:** `sms`, `webhook`, `email`, `log`, `alert` channels with template variable interpolation (`{deviceId}`, `{metric}`, `{value}`, `{threshold}`).
   - **RxJSRuntime Engine:** lifecycle-managed reactive pipeline providing `ingress$`, `actions$`, `traces$`, `errors$`, per-node stream taps (`getNodeStream`), direct node injection (`pushToNode`), batch execution, and clean `destroy()` teardown.
   - **Dynamic Compiler Registry (`LogicCompiler`):** dynamic registration of custom math operations and custom action channels at runtime.
+  - **Dynamic Rule Engine Upgrade — Expression DSL, WASM Hot Path & Sandboxed Scripts:**
+    - **Safe Expression DSL & AST (`server/src/compiler/expressionEngine.js`):** zero-`eval` lexer, recursive-descent parser, static analyzer, and interpreter with arithmetic, comparisons, short-circuit logic, ternary `?:`, nested dot paths (blocking `__proto__`/`constructor`/`prototype`), built-in math & string functions, and length/depth/node limits.
+    - **Zero-Dependency WebAssembly Compiler (`server/src/compiler/wasmCompiler.js`):** compiles pure numeric/boolean expression ASTs directly into valid WebAssembly v1 bytecode (`Uint8Array`) with `eval(...f64) -> f64` scalar calls, `evalBatch(inPtr, outPtr, count)` linear-memory `Float64Array` loops, minimal `env` math imports (`pow`/`exp`/`log`/`sin`/`cos`/`tan`), module caching, and automatic AST fallback for string/object rules.
+    - **Sandboxed Script Runner & Worker (`server/src/compiler/sandboxRunner.js`, `sandboxWorker.js`):** isolated `node:vm` execution (`codeGeneration: { strings: false, wasm: false }`) with static pre-scan, JSON realm boundary cloning, persistent bounded `state`, CPU timeout enforcement (`1–250ms`), consecutive-error circuit breaker, and optional `worker_threads` isolation.
+    - **Single-Execution Multicasting & Per-Node Metrics:** `share()` multicasting in `RxJSRuntime` ensures stateful transforms, WASM evaluators, and scripts execute exactly once per event across trace taps and fan-out wires, exposing live per-node counts and latency (`GET /api/graphs/metrics`).
+    - **Canvas Integration:** `Expression (WASM)` and `Sandboxed Script` nodes in the Node Library (`frontend/src/utils/canvas.js`), engine badges on `MathOperationNode.jsx`, and Inspector editors in `CanvasPage.jsx`.
+    - **Benchmark (`node server/scripts/benchmark-rules.mjs 200000`, Node.js v22.14.0, 268-byte zero-import WASM module):**
+      - WASM Batch (linear memory): **57.17M ops/sec** (`17.5 ns/event`, **17.15× faster than AST**, `0.000000` checksum delta)
+      - WASM Scalar (per-event): **10.19M ops/sec** (`98.2 ns/event`)
+      - Safe AST Interpreter: **3.33M ops/sec** (`299.9 ns/event`)
+      - Isolated `node:vm` Sandbox: **8,840 ops/sec** (`113.1 µs/event`)
   - **Compiler API (`/api/graphs`):** `/validate`, `/compile` (with activation flag), `/simulate`, `/active`, `/deactivate`.
   - **Graph Persistence (`/api/graphs/saved`):** CRUD operations for MongoDB graph storage.
   - **Canvas Node Library:** `DataSourceNode`, `MathOperationNode`, `ActionTriggerNode` with configuration panels.
@@ -263,10 +274,14 @@ npm run dev
 
 | Method | Endpoint | Description |
 |---|---|---|
-| `POST` | `/api/graphs/validate` | Validate React Flow node/edge structure |
-| `POST` | `/api/graphs/compile` | Compile graph to RxJS stream (supports `activate: true`) |
-| `POST` | `/api/graphs/simulate` | Test events against graph without activating rules |
-| `GET` | `/api/graphs/active` | List running rule runtime IDs and metadata |
+| `POST` | `/api/graphs/validate` | Validate React Flow node/edge structure (incl. expression & script checks) |
+| `POST` | `/api/graphs/compile` | Compile graph to RxJS + WASM/AST/Sandbox runtime (supports `activate: true`) |
+| `POST` | `/api/graphs/simulate` | Test events against graph without activating rules (includes per-node metrics) |
+| `POST` | `/api/graphs/expression/compile` | Inspect expression target engine (`wasm`/`ast`), `wasmBytes`, `params`, and optional sample eval |
+| `POST` | `/api/graphs/script/validate` | Static safety/syntax check and optional Worker Thread dry-run for custom JS scripts |
+| `POST` | `/api/graphs/benchmark` | Benchmark WASM Batch vs WASM Scalar vs AST throughput on synthetic streams |
+| `GET` | `/api/graphs/metrics` | Live per-rule and per-node execution counts, errors, and average latency (µs) |
+| `GET` | `/api/graphs/active` | List running rule runtime IDs, active engines, and metadata |
 | `POST` | `/api/graphs/deactivate` | Stop a specific runtime (`runtimeId`) or stop all (`all: true`) |
 | `GET/POST` | `/api/graphs/saved` | CRUD endpoints for persisting graphs in MongoDB |
 | `POST` | `/api/graphs/saved/:id/activate` | Activate a saved pipeline by ID |

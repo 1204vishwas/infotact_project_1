@@ -1,5 +1,9 @@
+import { performance } from 'node:perf_hooks';
 import { Subject } from 'rxjs';
-import { filter, map, scan, catchError } from 'rxjs/operators';
+import { filter, map, scan, catchError, share } from 'rxjs/operators';
+import { validateExpression } from './expressionEngine.js';
+import { compileExpression } from './wasmCompiler.js';
+import { compileSandboxedScript, validateScript } from './sandboxRunner.js';
 
 // Canonical node categories
 export const SOURCE_TYPES = new Set(['dataSource', 'source', 'sensor', 'simulator', 'gateway']);
@@ -206,6 +210,26 @@ export function validateGraph(input) {
     if (categoryOf(node.type) === 'unknown') {
       errors.push(`Unsupported node type "${node.type}" on node ${node.id}`);
     }
+    if (isMathType(node.type)) {
+      const kind = String(node.data?.kind || node.data?.operation || node.type || '').trim();
+      if (kind === 'expression') {
+        const expr = node.data?.expression ?? '';
+        const exprCheck = validateExpression(expr);
+        if (!exprCheck.ok) {
+          for (const e of exprCheck.errors) {
+            errors.push(`Expression error on node "${node.id}": ${e}`);
+          }
+        }
+      } else if (kind === 'script') {
+        const code = node.data?.code ?? '';
+        const scriptCheck = validateScript(code);
+        if (!scriptCheck.ok) {
+          for (const e of scriptCheck.errors) {
+            errors.push(`Script error on node "${node.id}": ${e}`);
+          }
+        }
+      }
+    }
     nodeMap.set(node.id, node);
   }
 
@@ -365,8 +389,11 @@ export function matchesSource(node, event) {
 
 /**
  * Builds an RxJS transformation pipeline for a math/operation node.
+ *
+ * Accepts an optional `runtimeHooks` object for registering metrics counters
+ * and teardown callbacks (e.g., releasing sandboxed VM runners).
  */
-export function buildMathPipeline(stream$, node, errors$ = null) {
+export function buildMathPipeline(stream$, node, errors$ = null, runtimeHooks = null) {
   const kind = String(node.data?.kind || node.data?.operation || node.type || 'passthrough').trim();
 
   // Check custom math operations first
@@ -381,6 +408,165 @@ export function buildMathPipeline(stream$, node, errors$ = null) {
           return evt;
         }
       })
+    );
+  }
+
+  // Dynamic Expression DSL (auto-compiled to WebAssembly bytecode when numeric/boolean,
+  // with transparent fallback to the safe zero-eval AST evaluator for strings/objects).
+  if (kind === 'expression') {
+    const exprSource = String(node.data?.expression ?? '').trim();
+    const mode = String(node.data?.mode || 'transform').trim() === 'filter' ? 'filter' : 'transform';
+    const outputField = String(node.data?.outputField || 'value').trim() || 'value';
+    const forceAst = Boolean(node.data?.forceAst);
+    const compiled = compileExpression(exprSource, { forceAst });
+
+    const metrics = {
+      kind: 'expression',
+      engine: compiled.engine,
+      wasmBytes: compiled.wasmBytes,
+      params: compiled.params,
+      mode,
+      outputField,
+      evaluations: 0,
+      passed: 0,
+      dropped: 0,
+      errors: 0,
+      totalMs: 0,
+    };
+    runtimeHooks?.registerMetrics?.(node.id, metrics);
+
+    return stream$.pipe(
+      map((evt) => {
+        const t0 = performance.now();
+        metrics.evaluations += 1;
+        try {
+          const result = compiled.evaluate(evt);
+          metrics.totalMs += performance.now() - t0;
+
+          if (mode === 'filter') {
+            const matched = Boolean(result && (typeof result !== 'number' || !Number.isNaN(result)));
+            if (!matched) {
+              metrics.dropped += 1;
+              return null;
+            }
+            metrics.passed += 1;
+            return {
+              ...evt,
+              meta: {
+                ...(evt.meta || {}),
+                expression: {
+                  engine: compiled.engine,
+                  mode,
+                  expression: compiled.source,
+                  result,
+                  matched: true,
+                  nodeId: node.id,
+                },
+              },
+            };
+          }
+
+          metrics.passed += 1;
+          const next = {
+            ...evt,
+            [outputField]: result,
+            meta: {
+              ...(evt.meta || {}),
+              expression: {
+                engine: compiled.engine,
+                mode,
+                expression: compiled.source,
+                outputField,
+                result,
+                nodeId: node.id,
+              },
+            },
+          };
+          return next;
+        } catch (err) {
+          metrics.errors += 1;
+          metrics.dropped += 1;
+          metrics.totalMs += performance.now() - t0;
+          errors$?.next({ nodeId: node.id, engine: compiled.engine, error: err.message, event: evt, at: new Date().toISOString() });
+          return null;
+        }
+      }),
+      filter((out) => out !== null)
+    );
+  }
+
+  // Sandboxed Custom Script (isolated node:vm realm with strict timeout & circuit breaker)
+  if (kind === 'script') {
+    const code = String(node.data?.code ?? '');
+    const runner = compileSandboxedScript(code, {
+      timeoutMs: node.data?.timeoutMs,
+      maxErrors: node.data?.maxErrors,
+      maxStateBytes: node.data?.maxStateBytes,
+      maxOutputBytes: node.data?.maxOutputBytes,
+    });
+
+    if (!runner.ok) {
+      throw new Error(`Invalid script on node "${node.id}": ${runner.errors.join('; ')}`);
+    }
+
+    const metrics = {
+      kind: 'script',
+      engine: 'vm-sandbox',
+      evaluations: 0,
+      passed: 0,
+      dropped: 0,
+      errors: 0,
+      totalMs: 0,
+      circuitOpen: false,
+      stateBytes: 0,
+    };
+    runtimeHooks?.registerMetrics?.(node.id, metrics);
+    runtimeHooks?.onDestroy?.(() => runner.destroy());
+
+    return stream$.pipe(
+      map((evt) => {
+        const t0 = performance.now();
+        metrics.evaluations += 1;
+        const outcome = runner.execute(evt);
+        metrics.totalMs += performance.now() - t0;
+        const stats = runner.getStats();
+        metrics.circuitOpen = stats.circuitOpen;
+        metrics.stateBytes = stats.stateBytes;
+
+        if (!outcome.ok) {
+          metrics.errors += 1;
+          metrics.dropped += 1;
+          errors$?.next({
+            nodeId: node.id,
+            engine: 'vm-sandbox',
+            error: outcome.error,
+            circuitOpen: Boolean(outcome.circuitOpen),
+            event: evt,
+            at: new Date().toISOString(),
+          });
+          return null;
+        }
+
+        if (!outcome.pass) {
+          metrics.dropped += 1;
+          return null;
+        }
+
+        metrics.passed += 1;
+        const val = outcome.value;
+        return {
+          ...val,
+          meta: {
+            ...(val.meta || {}),
+            script: {
+              engine: 'vm-sandbox',
+              nodeId: node.id,
+              stateBytes: stats.stateBytes,
+            },
+          },
+        };
+      }),
+      filter((out) => out !== null)
     );
   }
 
@@ -652,12 +838,23 @@ export class RxJSRuntime {
 
     this.nodeInputs = new Map();
     this.nodeStreams = new Map();
+    this.nodeMetrics = new Map();
+    this.destroyCallbacks = [];
     this.subscriptions = [];
 
     this._initializeStreams();
   }
 
   _initializeStreams() {
+    const runtimeHooks = {
+      registerMetrics: (nodeId, metricsObj) => {
+        this.nodeMetrics.set(nodeId, metricsObj);
+      },
+      onDestroy: (fn) => {
+        if (typeof fn === 'function') this.destroyCallbacks.push(fn);
+      },
+    };
+
     for (const node of this.graph.nodes) {
       this.nodeInputs.set(node.id, new Subject());
     }
@@ -689,7 +886,9 @@ export class RxJSRuntime {
         );
         this.nodeStreams.set(id, out$);
       } else if (isMathType(node.type)) {
-        out$ = buildMathPipeline(in$, node, this.errors$);
+        // Multicast node output so trace taps and fan-out edges execute
+        // stateful transforms, WASM evaluators, and sandboxed scripts exactly once.
+        out$ = buildMathPipeline(in$, node, this.errors$, runtimeHooks).pipe(share());
         this.nodeStreams.set(id, out$);
       } else if (isActionType(node.type)) {
         out$ = in$;
@@ -826,11 +1025,49 @@ export class RxJSRuntime {
   }
 
   /**
+   * Returns per-node runtime execution metrics (evaluations, latency, engine type).
+   */
+  getMetrics() {
+    const nodes = {};
+    let totalEvaluations = 0;
+    let totalErrors = 0;
+    let totalMs = 0;
+
+    for (const [nodeId, m] of this.nodeMetrics.entries()) {
+      const avgUs = m.evaluations > 0 ? (m.totalMs / m.evaluations) * 1000 : 0;
+      totalEvaluations += m.evaluations;
+      totalErrors += m.errors;
+      totalMs += m.totalMs;
+      nodes[nodeId] = {
+        ...m,
+        avgLatencyUs: Number(avgUs.toFixed(3)),
+        totalMs: Number(m.totalMs.toFixed(4)),
+      };
+    }
+
+    return {
+      graphId: this.graphId,
+      name: this.name,
+      totalEvaluations,
+      totalErrors,
+      avgLatencyUs: totalEvaluations > 0 ? Number(((totalMs / totalEvaluations) * 1000).toFixed(3)) : 0,
+      nodes,
+    };
+  }
+
+  /**
    * Cleanly terminates all RxJS subscriptions and subjects.
    */
   destroy() {
     if (this.isDestroyed) return;
     this.isDestroyed = true;
+
+    for (const cb of this.destroyCallbacks) {
+      try {
+        cb();
+      } catch {}
+    }
+    this.destroyCallbacks.length = 0;
 
     for (const sub of this.subscriptions) {
       try {
@@ -882,15 +1119,47 @@ export function compileGraph(input) {
     }
   }
 
-  const compiledNodes = graph.nodes.map((node) => ({
-    id: node.id,
-    type: node.type,
-    category: categoryOf(node.type),
-    kind: node.data?.kind || node.data?.operation || node.data?.channel || null,
-    inputCount: (incoming.get(node.id) || []).length,
-    outputCount: (outgoing.get(node.id) || []).length,
-    config: node.data,
-  }));
+  const enginesUsed = new Set(['rxjs']);
+  const compiledNodes = graph.nodes.map((node) => {
+    const kind = node.data?.kind || node.data?.operation || node.data?.channel || null;
+    const base = {
+      id: node.id,
+      type: node.type,
+      category: categoryOf(node.type),
+      kind,
+      inputCount: (incoming.get(node.id) || []).length,
+      outputCount: (outgoing.get(node.id) || []).length,
+      config: node.data,
+    };
+
+    if (isMathType(node.type) && kind === 'expression') {
+      const exprMeta = compileExpression(node.data?.expression ?? '', {
+        forceAst: Boolean(node.data?.forceAst),
+      });
+      enginesUsed.add(exprMeta.engine);
+      return {
+        ...base,
+        engine: exprMeta.engine,
+        wasmBytes: exprMeta.wasmBytes,
+        params: exprMeta.params,
+        imports: exprMeta.imports,
+        mode: node.data?.mode === 'filter' ? 'filter' : 'transform',
+        outputField: node.data?.outputField || 'value',
+      };
+    }
+
+    if (isMathType(node.type) && kind === 'script') {
+      enginesUsed.add('vm-sandbox');
+      return {
+        ...base,
+        engine: 'vm-sandbox',
+        timeoutMs: Math.max(1, Math.min(toNumber(node.data?.timeoutMs, 15), 250)),
+        maxErrors: Math.max(1, toNumber(node.data?.maxErrors, 10)),
+      };
+    }
+
+    return base;
+  });
 
   // Trace linear pipelines from each source node to terminal action sinks
   const pipelines = summary.sourceNodes.map((sourceId) => {
@@ -928,7 +1197,8 @@ export function compileGraph(input) {
       pipelines,
       edgeCount: graph.edges.length,
       executable: true,
-      engine: 'rxjs',
+      engine: enginesUsed.has('wasm') ? 'rxjs+wasm' : 'rxjs',
+      engines: [...enginesUsed],
     },
     runtimeFactory,
   };
@@ -999,6 +1269,7 @@ export function simulateGraph(input, events = [], options = {}) {
       sub.unsubscribe();
     } catch {}
   }
+  const runtimeMetrics = runtime.getMetrics();
   runtime.destroy();
 
   const durationMs = Date.now() - startTime;
@@ -1012,6 +1283,7 @@ export function simulateGraph(input, events = [], options = {}) {
     actions,
     trace,
     edgeTraces,
+    metrics: runtimeMetrics,
     stats: {
       eventsIn: list.length,
       actionsOut: actions.length,
