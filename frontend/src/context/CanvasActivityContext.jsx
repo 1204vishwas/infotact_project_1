@@ -16,6 +16,9 @@ function createCanvasActivityStore() {
   let sweepTimer = null;
   let globalPulseSeq = 0;
 
+  let debugFocus = null;
+  const debugListeners = new Set();
+
   let meta = {
     ruleArmed: false,
     fxEnabled: true,
@@ -23,6 +26,10 @@ function createCanvasActivityStore() {
     activeEdgeCount: 0,
     activeNodeCount: 0,
     lastPulseAt: null,
+  };
+
+  const notifyDebug = () => {
+    for (const listener of debugListeners) listener();
   };
 
   const notifyMeta = () => {
@@ -238,6 +245,11 @@ function createCanvasActivityStore() {
     }
   };
 
+  const setDebugFocus = (nextFocus) => {
+    debugFocus = nextFocus || null;
+    notifyDebug();
+  };
+
   return {
     pulseEdge,
     pulseNode,
@@ -245,6 +257,12 @@ function createCanvasActivityStore() {
     clear,
     setRuleArmed,
     setFxEnabled,
+    setDebugFocus,
+    getDebugFocusSnapshot: () => debugFocus,
+    subscribeDebug: (listener) => {
+      debugListeners.add(listener);
+      return () => debugListeners.delete(listener);
+    },
     getEdgeSnapshot: (edgeId) => edgeMap.get(edgeId) || null,
     getNodeSnapshot: (nodeId) => nodeMap.get(nodeId) || null,
     getMetaSnapshot: () => meta,
@@ -313,6 +331,16 @@ export function useNodeActivity(nodeId) {
     () => (store && nodeId ? store.getNodeSnapshot(nodeId) : null),
     () => null
   );
+}
+
+export function useNodeDebugFocus(nodeId) {
+  const store = useContext(CanvasActivityContext);
+  const focus = useSyncExternalStore(
+    (cb) => (store ? store.subscribeDebug(cb) : () => {}),
+    () => (store ? store.getDebugFocusSnapshot() : null),
+    () => null
+  );
+  return focus && focus.nodeId === nodeId ? focus : null;
 }
 
 export function useCanvasActivityMeta() {

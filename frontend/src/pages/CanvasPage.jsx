@@ -34,6 +34,27 @@ import {
   buildTraceWaves,
   evaluateLocalFlow,
 } from '../utils/canvasFlow';
+import { validateExpressionDsl } from '../utils/expressionDsl';
+import {
+  autoLayoutGraph,
+  cloneSnapshot,
+  compileGraphLocal,
+  createHistoryState,
+  deleteLocalGraph,
+  duplicateSelection,
+  evaluateGraphWithTrace,
+  generateSyntheticPoint,
+  loadLocalGraphs,
+  parseImportedGraph,
+  pushHistory,
+  redoHistory,
+  saveLocalGraph,
+  undoHistory,
+  validateGraphLocal,
+} from '../utils/browserIde';
+import { CommandPaletteModal } from '../components/ide/CommandPaletteModal';
+import { StepDebuggerPanel } from '../components/ide/StepDebuggerPanel';
+import { LiveSimulatorBar } from '../components/ide/LiveSimulatorBar';
 import { buildSingleSeriesData, extractGraphThresholds } from '../utils/streamDashboard';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '');
@@ -108,6 +129,121 @@ const PRESET_TEMPLATES = {
     edges: [
       { id: 'e-vibe-delta', source: 'source-1', target: 'math-1', type: 'smoothstep' },
       { id: 'e-delta-hook', source: 'math-1', target: 'action-1', type: 'smoothstep' },
+    ],
+  },
+  expression: {
+    name: 'Dynamic Expression Pipeline',
+    nodes: [
+      {
+        id: 'source-1',
+        type: 'dataSource',
+        position: { x: 60, y: 180 },
+        data: { label: 'Boiler Sensor', kind: 'sensor', deviceId: 'boiler-02', metric: 'temperature', unit: 'C' },
+      },
+      {
+        id: 'math-1',
+        type: 'mathOperation',
+        position: { x: 350, y: 180 },
+        data: {
+          label: 'Normalize & Clamp',
+          kind: 'expression',
+          expression: 'round(clamp(value * 1.08 + 2, 0, 140), 1)',
+          mode: 'transform',
+          outputField: 'value',
+        },
+      },
+      {
+        id: 'math-2',
+        type: 'mathOperation',
+        position: { x: 650, y: 180 },
+        data: {
+          label: 'Expression Filter',
+          kind: 'expression',
+          expression: 'value >= 88',
+          mode: 'filter',
+          outputField: 'value',
+        },
+      },
+      {
+        id: 'action-1',
+        type: 'actionTrigger',
+        position: { x: 960, y: 180 },
+        data: {
+          label: 'Console Alert',
+          kind: 'alert',
+          channel: 'alert',
+          severity: 'critical',
+          target: 'operator-console',
+          message: 'High normalized temp on {deviceId}: {metric}={value} C',
+        },
+      },
+    ],
+    edges: [
+      { id: 'e-expr-1', source: 'source-1', target: 'math-1', type: 'smoothstep' },
+      { id: 'e-expr-2', source: 'math-1', target: 'math-2', type: 'smoothstep' },
+      { id: 'e-expr-3', source: 'math-2', target: 'action-1', type: 'smoothstep' },
+    ],
+  },
+  fanout: {
+    name: 'Multi-Channel Fan-Out',
+    nodes: [
+      {
+        id: 'source-1',
+        type: 'dataSource',
+        position: { x: 50, y: 200 },
+        data: { label: 'Reactor Core', kind: 'sensor', deviceId: 'reactor-01', metric: 'temperature', unit: 'C' },
+      },
+      {
+        id: 'math-1',
+        type: 'mathOperation',
+        position: { x: 330, y: 200 },
+        data: { label: 'Smoothing Window', kind: 'movingAverage', windowSize: 3 },
+      },
+      {
+        id: 'math-warn',
+        type: 'mathOperation',
+        position: { x: 620, y: 90 },
+        data: { label: 'Warning Gate', kind: 'threshold', operator: '>=', threshold: 78, field: 'value' },
+      },
+      {
+        id: 'math-crit',
+        type: 'mathOperation',
+        position: { x: 620, y: 310 },
+        data: { label: 'Critical Gate', kind: 'threshold', operator: '>', threshold: 90, field: 'value' },
+      },
+      {
+        id: 'action-email',
+        type: 'actionTrigger',
+        position: { x: 920, y: 90 },
+        data: {
+          label: 'Ops Warning Email',
+          kind: 'email',
+          channel: 'email',
+          severity: 'warning',
+          target: 'ops@nexusflow.io',
+          message: 'Warning: {deviceId} {metric}={value}',
+        },
+      },
+      {
+        id: 'action-sms',
+        type: 'actionTrigger',
+        position: { x: 920, y: 310 },
+        data: {
+          label: 'On-Call SMS',
+          kind: 'sms',
+          channel: 'sms',
+          severity: 'critical',
+          target: '+15550192834',
+          message: 'CRITICAL: {deviceId} {metric}={value}',
+        },
+      },
+    ],
+    edges: [
+      { id: 'e-fo-1', source: 'source-1', target: 'math-1', type: 'smoothstep' },
+      { id: 'e-fo-2', source: 'math-1', target: 'math-warn', type: 'smoothstep' },
+      { id: 'e-fo-3', source: 'math-1', target: 'math-crit', type: 'smoothstep' },
+      { id: 'e-fo-4', source: 'math-warn', target: 'action-email', type: 'smoothstep' },
+      { id: 'e-fo-5', source: 'math-crit', target: 'action-sms', type: 'smoothstep' },
     ],
   },
 };
@@ -503,6 +639,16 @@ function NodeConfigPanel({ node, onChange, onTestIntegration, testBusy, testResu
                   value={data.expression || ''}
                   onChange={(e) => update({ expression: e.target.value })}
                 />
+                {(() => {
+                  const check = validateExpressionDsl(data.expression || '');
+                  return (
+                    <div className={`ide-expr-status ${check.ok ? 'ok' : 'err'}`}>
+                      {check.ok
+                        ? `✓ Valid DSL${check.variables.length ? ` · vars: ${check.variables.join(', ')}` : ''}`
+                        : `✕ ${check.error}`}
+                    </div>
+                  );
+                })()}
               </div>
               <div className="config-row two-col">
                 <div>
@@ -772,6 +918,29 @@ function CanvasFlowInner() {
   const [integrationTestBusy, setIntegrationTestBusy] = useState(false);
   const [integrationTestResult, setIntegrationTestResult] = useState(null);
 
+  // Browser-first Visual IDE state
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [history, setHistory] = useState(() => createHistoryState(50));
+  const clipboardRef = useRef(null);
+  const importInputRef = useRef(null);
+  const [debugTrace, setDebugTrace] = useState(null);
+  const [debugStepIndex, setDebugStepIndex] = useState(0);
+  const [debugPlaying, setDebugPlaying] = useState(false);
+  const [localAlerts, setLocalAlerts] = useState([]);
+  const [localRuleArmed, setLocalRuleArmed] = useState(false);
+  const [toastMsg, setToastMsg] = useState(null);
+  const toastTimerRef = useRef(null);
+
+  // In-browser continuous telemetry simulator state
+  const [simRunning, setSimRunning] = useState(false);
+  const [simWaveform, setSimWaveform] = useState('sine');
+  const [simIntervalMs, setSimIntervalMs] = useState(800);
+  const [simBaseline, setSimBaseline] = useState(76);
+  const [simAmplitude, setSimAmplitude] = useState(20);
+  const [simTicks, setSimTicks] = useState(0);
+  const simTickRef = useRef(0);
+  const simStateRef = useRef(new Map());
+
   const filteredLibrary = useMemo(() => {
     const q = librarySearch.trim().toLowerCase();
     if (!q) return NODE_LIBRARY;
@@ -813,18 +982,73 @@ function CanvasFlowInner() {
   edgesRef.current = edges;
 
   const activeRules = Array.isArray(serverRuleStatus?.rules) ? serverRuleStatus.rules : [];
-  const isActive = activeRules.length > 0 || Boolean(serverRuleStatus?.active);
+  const isLocalMode = Boolean(user?.isOffline || !token || liveStatus === 'offline');
+  const isActive = activeRules.length > 0 || Boolean(serverRuleStatus?.active) || localRuleArmed;
+  const allAlerts = useMemo(
+    () => [...localAlerts, ...alerts].slice(0, 120),
+    [localAlerts, alerts]
+  );
   const liveLabel = liveStatus === 'live'
     ? 'Live'
     : liveStatus === 'reconnecting'
       ? 'Reconnecting'
       : liveStatus === 'connecting'
         ? 'Connecting'
-        : 'Offline';
+        : isLocalMode
+          ? 'Browser Engine'
+          : 'Offline';
+
+  const showToast = useCallback((text) => {
+    setToastMsg(text);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToastMsg(null), 2400);
+  }, []);
+
+  const commitHistory = useCallback(() => {
+    const snap = cloneSnapshot(nodesRef.current, edgesRef.current);
+    setHistory((h) => pushHistory(h, snap));
+  }, []);
+
+  const clearAllAlerts = useCallback(() => {
+    setLocalAlerts([]);
+    clearAlerts();
+  }, [clearAlerts]);
 
   useEffect(() => {
     activityStore?.setRuleArmed(isActive);
   }, [activityStore, isActive]);
+
+  useEffect(() => () => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+  }, []);
+
+  // Sync debugger focus ring onto the active node in the canvas
+  useEffect(() => {
+    if (!activityStore) return;
+    if (outputTab !== 'debug' || !debugTrace?.steps?.length) {
+      activityStore.setDebugFocus(null);
+      return;
+    }
+    const step = debugTrace.steps[debugStepIndex];
+    if (!step) {
+      activityStore.setDebugFocus(null);
+      return;
+    }
+    activityStore.setDebugFocus({
+      nodeId: step.nodeId,
+      status: step.status,
+      stepNumber: step.stepIndex + 1,
+    });
+    if (step.incomingEdgeId) {
+      activityStore.pulseEdge(step.incomingEdgeId, {
+        value: step.input?.value ?? null,
+        metric: step.input?.metric ?? null,
+        unit: step.input?.unit ?? null,
+        isAlert: step.status === 'alert',
+        ttlMs: 850,
+      });
+    }
+  }, [activityStore, outputTab, debugTrace, debugStepIndex]);
 
   const nodeTypes = useMemo(
     () => ({
@@ -850,16 +1074,27 @@ function CanvasFlowInner() {
   const selectedNode = useMemo(() => nodes.find((n) => n.id === selectedNodeId) || null, [nodes, selectedNodeId]);
 
   const fetchSavedGraphs = useCallback(async () => {
+    const localItems = loadLocalGraphs();
+    if (user?.isOffline) {
+      setSavedGraphs(localItems);
+      return;
+    }
     try {
       const res = await authFetch('/api/graphs/saved');
       const json = await res.json().catch(() => ({}));
-      if (res.ok) setSavedGraphs(Array.isArray(json.items) ? json.items : []);
+      if (res.ok) {
+        const remote = Array.isArray(json.items) ? json.items : [];
+        setSavedGraphs([...remote, ...localItems]);
+      } else {
+        setSavedGraphs(localItems);
+      }
     } catch {
-      // Keep canvas operational when offline
+      setSavedGraphs(localItems);
     }
-  }, [authFetch]);
+  }, [authFetch, user?.isOffline]);
 
   const refreshActive = useCallback(async () => {
+    if (user?.isOffline) return;
     try {
       const res = await authFetch('/api/graphs/active');
       const json = await res.json().catch(() => ({}));
@@ -867,10 +1102,10 @@ function CanvasFlowInner() {
     } catch {
       // Handled via WebSocket status
     }
-  }, [authFetch]);
+  }, [authFetch, user?.isOffline]);
 
   const fetchIntegrations = useCallback(async () => {
-    if (!token) return;
+    if (!token || user?.isOffline) return;
     setIntegrationsLoading(true);
     try {
       const [delivRes, smsRes, sinkRes] = await Promise.all([
@@ -1005,8 +1240,11 @@ function CanvasFlowInner() {
   };
 
   const onConnect = useCallback(
-    (params) => setEdges((eds) => addEdge({ ...params, type: 'smoothstep' }, eds)),
-    [setEdges]
+    (params) => {
+      commitHistory();
+      setEdges((eds) => addEdge({ ...params, type: 'smoothstep' }, eds));
+    },
+    [commitHistory, setEdges]
   );
 
   const onNodeClick = useCallback((_evt, node) => setSelectedNodeId(node.id), []);
@@ -1014,17 +1252,26 @@ function CanvasFlowInner() {
 
   const addNode = useCallback(
     (type, defaults, positionOverride = null) => {
-      const position =
-        positionOverride || {
-          x: 120 + Math.random() * 320,
-          y: 80 + Math.random() * 220,
-        };
-      const newNode = createCanvasNode(type, defaults, position, nodes);
+      commitHistory();
+      let position = positionOverride;
+      if (!position && reactFlowInstance?.screenToFlowPosition && reactFlowWrapper.current) {
+        const rect = reactFlowWrapper.current.getBoundingClientRect();
+        const jitter = () => (Math.random() - 0.5) * 90;
+        position = reactFlowInstance.screenToFlowPosition({
+          x: rect.left + rect.width * 0.45 + jitter(),
+          y: rect.top + rect.height * 0.45 + jitter(),
+        });
+      }
+      if (!position) {
+        position = { x: 140 + Math.random() * 280, y: 100 + Math.random() * 200 };
+      }
+      const newNode = createCanvasNode(type, defaults, position, nodesRef.current);
       setNodes((nds) => nds.concat(newNode));
       setSelectedNodeId(newNode.id);
+      showToast(`Added ${defaults?.label || type}`);
       return newNode;
     },
-    [nodes, setNodes]
+    [commitHistory, reactFlowInstance, setNodes, showToast]
   );
 
   const onDragStart = (event, nodeType, defaults) => {
@@ -1067,12 +1314,99 @@ function CanvasFlowInner() {
     [setNodes]
   );
 
-  const deleteSelected = () => {
-    if (!selectedNodeId) return;
-    setNodes((nds) => nds.filter((n) => n.id !== selectedNodeId));
-    setEdges((eds) => eds.filter((e) => e.source !== selectedNodeId && e.target !== selectedNodeId));
+  const getSelectedIds = useCallback(() => {
+    const multi = nodesRef.current.filter((n) => n.selected).map((n) => n.id);
+    if (multi.length > 0) return multi;
+    return selectedNodeId ? [selectedNodeId] : [];
+  }, [selectedNodeId]);
+
+  const deleteSelected = useCallback(() => {
+    const ids = new Set(getSelectedIds());
+    if (ids.size === 0) return;
+    commitHistory();
+    setNodes((nds) => nds.filter((n) => !ids.has(n.id)));
+    setEdges((eds) => eds.filter((e) => !ids.has(e.source) && !ids.has(e.target)));
     setSelectedNodeId(null);
-  };
+    showToast(`Deleted ${ids.size} node${ids.size === 1 ? '' : 's'}`);
+  }, [commitHistory, getSelectedIds, setEdges, setNodes, showToast]);
+
+  const handleUndo = useCallback(() => {
+    const current = cloneSnapshot(nodesRef.current, edgesRef.current);
+    const result = undoHistory(history, current);
+    if (!result) return;
+    setHistory(result.history);
+    setNodes(result.snapshot.nodes);
+    setEdges(result.snapshot.edges);
+    setSelectedNodeId(null);
+    showToast('Undo');
+  }, [history, setEdges, setNodes, showToast]);
+
+  const handleRedo = useCallback(() => {
+    const current = cloneSnapshot(nodesRef.current, edgesRef.current);
+    const result = redoHistory(history, current);
+    if (!result) return;
+    setHistory(result.history);
+    setNodes(result.snapshot.nodes);
+    setEdges(result.snapshot.edges);
+    setSelectedNodeId(null);
+    showToast('Redo');
+  }, [history, setEdges, setNodes, showToast]);
+
+  const handleCopy = useCallback(() => {
+    const ids = getSelectedIds();
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    clipboardRef.current = {
+      nodes: nodesRef.current.filter((n) => idSet.has(n.id)).map((n) => JSON.parse(JSON.stringify(n))),
+      edges: edgesRef.current.filter((e) => idSet.has(e.source) && idSet.has(e.target)).map((e) => JSON.parse(JSON.stringify(e))),
+    };
+    showToast(`Copied ${ids.length} node${ids.length === 1 ? '' : 's'}`);
+  }, [getSelectedIds, showToast]);
+
+  const handlePaste = useCallback(() => {
+    const clip = clipboardRef.current;
+    if (!clip || !clip.nodes?.length) return;
+    const clipIds = clip.nodes.map((n) => n.id);
+    const mergedNodes = [...nodesRef.current];
+    const existingIds = new Set(mergedNodes.map((n) => n.id));
+    const freshSourceNodes = clip.nodes.filter((n) => !existingIds.has(n.id));
+    const dup = duplicateSelection(
+      [...mergedNodes, ...freshSourceNodes],
+      [...edgesRef.current, ...clip.edges],
+      clipIds,
+      { x: 56, y: 56 }
+    );
+    if (!dup.nodes.length) return;
+    commitHistory();
+    setNodes((nds) => nds.map((n) => ({ ...n, selected: false })).concat(dup.nodes.map((n) => ({ ...n, selected: true }))));
+    setEdges((eds) => eds.concat(dup.edges));
+    setSelectedNodeId(dup.nodes[0].id);
+    showToast(`Pasted ${dup.nodes.length} node${dup.nodes.length === 1 ? '' : 's'}`);
+  }, [commitHistory, setEdges, setNodes, showToast]);
+
+  const handleDuplicate = useCallback(() => {
+    const ids = getSelectedIds();
+    if (ids.length === 0) return;
+    const dup = duplicateSelection(nodesRef.current, edgesRef.current, ids, { x: 48, y: 48 });
+    if (!dup.nodes.length) return;
+    commitHistory();
+    setNodes((nds) => nds.map((n) => ({ ...n, selected: false })).concat(dup.nodes.map((n) => ({ ...n, selected: true }))));
+    setEdges((eds) => eds.concat(dup.edges));
+    setSelectedNodeId(dup.nodes[0].id);
+    showToast(`Duplicated ${dup.nodes.length} node${dup.nodes.length === 1 ? '' : 's'}`);
+  }, [commitHistory, getSelectedIds, setEdges, setNodes, showToast]);
+
+  const runAutoLayout = useCallback(
+    (direction = 'LR') => {
+      if (nodesRef.current.length === 0) return;
+      commitHistory();
+      const laid = autoLayoutGraph(nodesRef.current, edgesRef.current, { direction });
+      setNodes(laid);
+      requestAnimationFrame(() => reactFlowInstance?.fitView?.({ padding: 0.2, duration: 280 }));
+      showToast(`Auto-laid out (${direction})`);
+    },
+    [commitHistory, reactFlowInstance, setNodes, showToast]
+  );
 
   const onNodesDelete = useCallback(
     (deletedNodes) => {
@@ -1083,42 +1417,109 @@ function CanvasFlowInner() {
     [selectedNodeId]
   );
 
-  const loadTemplate = (templateKey) => {
+  const loadTemplate = useCallback((templateKey) => {
     const template = PRESET_TEMPLATES[templateKey];
     if (!template) return;
+    commitHistory();
     activityStore?.clear({ resetCounts: true });
+    simStateRef.current = new Map();
     setNodes(template.nodes);
     setEdges(template.edges);
     setGraphName(template.name);
     setSelectedNodeId(null);
     setLoadedGraphId(null);
     setCompileResult(null);
+    setDebugTrace(null);
+    setDebugStepIndex(0);
+    setDebugPlaying(false);
     setOutputTab('output');
-  };
+    requestAnimationFrame(() => reactFlowInstance?.fitView?.({ padding: 0.2, duration: 280 }));
+    showToast(`Loaded "${template.name}"`);
+  }, [activityStore, commitHistory, reactFlowInstance, setEdges, setNodes, showToast]);
 
-  const newGraph = () => {
-    if (!window.confirm('Clear the canvas and start a new graph?')) return;
+  const newGraph = useCallback(() => {
+    if (nodesRef.current.length > 0 && !window.confirm('Clear the canvas and start a new graph?')) return;
+    commitHistory();
     activityStore?.clear({ resetCounts: true });
+    simStateRef.current = new Map();
     setNodes([]);
     setEdges([]);
     setSelectedNodeId(null);
     setLoadedGraphId(null);
     setGraphName('My Pipeline');
     setCompileResult(null);
+    setDebugTrace(null);
+    setDebugPlaying(false);
     setOutputTab('output');
-  };
+  }, [activityStore, commitHistory, setEdges, setNodes]);
 
-  const buildGraph = () =>
-    serializeGraph(nodes, edges, {
+  const buildGraph = useCallback(() =>
+    serializeGraph(nodesRef.current, edgesRef.current, {
       ...(graphName.trim() ? { name: graphName.trim() } : {}),
       ...(reactFlowInstance?.getViewport ? { viewport: reactFlowInstance.getViewport() } : {}),
-    });
+    }),
+  [graphName, reactFlowInstance]);
 
-  const serializeGraphAction = () => {
+  const serializeGraphAction = useCallback(() => {
     setCompileResult(null);
     setSerialized(JSON.stringify(buildGraph(), null, 2));
     setOutputTab('output');
-  };
+  }, [buildGraph]);
+
+  const exportGraphJson = useCallback(() => {
+    const data = buildGraph();
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const slug = (graphName.trim() || 'nexusflow-graph').toLowerCase().replace(/[^a-z0-9-_]+/g, '-');
+    a.href = url;
+    a.download = `${slug}.nexusflow.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showToast(`Exported ${slug}.nexusflow.json`);
+  }, [buildGraph, graphName, showToast]);
+
+  const triggerImportJson = useCallback(() => {
+    importInputRef.current?.click();
+  }, []);
+
+  const handleImportFile = useCallback(async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const imported = parseImportedGraph(text);
+      commitHistory();
+      activityStore?.clear({ resetCounts: true });
+      simStateRef.current = new Map();
+      setNodes(imported.nodes);
+      setEdges(imported.edges);
+      setGraphName(imported.name);
+      setLoadedGraphId(null);
+      setSelectedNodeId(null);
+      setDebugTrace(null);
+      setCompileResult({
+        ok: true,
+        status: 200,
+        path: `import:${file.name}`,
+        result: { imported: imported.name, nodeCount: imported.nodes.length, edgeCount: imported.edges.length },
+      });
+      setOutputTab('output');
+      requestAnimationFrame(() => reactFlowInstance?.fitView?.({ padding: 0.2, duration: 280 }));
+      showToast(`Imported ${imported.name}`);
+    } catch (err) {
+      setCompileResult({
+        ok: false,
+        status: 0,
+        path: `import:${file.name}`,
+        result: { error: 'Import failed', detail: err.message },
+      });
+      setOutputTab('output');
+    }
+  }, [activityStore, commitHistory, reactFlowInstance, setEdges, setNodes, showToast]);
 
   const clearSerialized = () => setSerialized('');
   const clearCompileResult = () => setCompileResult(null);
@@ -1141,19 +1542,86 @@ function CanvasFlowInner() {
     }
   };
 
-  const validateGraph = () => callCompiler('/api/graphs/validate', { graph: buildGraph() });
-  const compileGraph = () => callCompiler('/api/graphs/compile', { graph: buildGraph() });
-  const simulateGraph = async () => {
+  const validateGraph = useCallback(() => {
+    if (isLocalMode) {
+      const result = validateGraphLocal(nodesRef.current, edgesRef.current);
+      setCompileResult({ ok: result.valid, status: result.valid ? 200 : 422, path: 'browser-validator', result });
+      setOutputTab('output');
+      showToast(result.valid ? 'Graph is valid' : `${result.errors.length} validation error(s)`);
+      return;
+    }
+    callCompiler('/api/graphs/validate', { graph: buildGraph() });
+  }, [buildGraph, isLocalMode, showToast]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const compileGraph = useCallback(() => {
+    if (isLocalMode) {
+      const result = compileGraphLocal(nodesRef.current, edgesRef.current);
+      setCompileResult({ ok: result.ok, status: result.ok ? 200 : 422, path: 'browser-compiler', result });
+      setOutputTab('output');
+      showToast(result.ok ? `Compiled ${result.stages.length} stage(s)` : 'Compilation failed');
+      return;
+    }
+    callCompiler('/api/graphs/compile', { graph: buildGraph() });
+  }, [buildGraph, isLocalMode, showToast]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const runDebugTrace = useCallback(() => {
+    const source = nodesRef.current.find((n) => n.type === 'dataSource');
+    const deviceId = String(source?.data?.deviceId || 'turbine-01');
+    const metric = String(source?.data?.metric || 'temperature');
+    const unit = String(source?.data?.unit || 'C');
+    const events = [
+      { deviceId, metric, value: Math.round(simBaseline - simAmplitude * 0.4), unit },
+      { deviceId, metric, value: Math.round(simBaseline + simAmplitude * 0.4), unit },
+      { deviceId, metric, value: Math.round(simBaseline + simAmplitude * 0.95), unit },
+    ];
+    const localSim = evaluateGraphWithTrace(nodesRef.current, edgesRef.current, events);
+    setDebugTrace(localSim);
+    setDebugStepIndex(0);
+    setDebugPlaying(false);
+    setOutputTab('debug');
+    if (activityStore) {
+      activityStore.playWaves(buildTraceWaves(nodesRef.current, edgesRef.current, localSim, { stepDelayMs: 150 }));
+    }
+    showToast(`Captured ${localSim.steps.length} debug step(s)`);
+  }, [activityStore, simAmplitude, simBaseline, showToast]);
+
+  const simulateGraph = useCallback(async () => {
     const graph = buildGraph();
-    const source = nodes.find((n) => n.type === 'dataSource');
+    const source = nodesRef.current.find((n) => n.type === 'dataSource');
     const deviceId = String(source?.data?.deviceId || 'turbine-01');
     const metric = String(source?.data?.metric || 'temperature');
     const unit = String(source?.data?.unit || 'C');
     const events = [
       { deviceId, metric, value: 78, unit },
       { deviceId, metric, value: 82, unit },
-      { deviceId, metric, value: 85, unit },
+      { deviceId, metric, value: 94, unit },
     ];
+
+    if (isLocalMode) {
+      const localSim = evaluateGraphWithTrace(nodesRef.current, edgesRef.current, events);
+      setDebugTrace(localSim);
+      setDebugStepIndex(0);
+      setDebugPlaying(false);
+      if (localSim.actions.length > 0) {
+        setLocalAlerts((prev) => [...localSim.actions.slice().reverse(), ...prev].slice(0, 80));
+      }
+      if (activityStore) {
+        activityStore.playWaves(buildTraceWaves(nodesRef.current, edgesRef.current, localSim, { stepDelayMs: 170 }));
+      }
+      setCompileResult({
+        ok: true,
+        status: 200,
+        path: 'browser-simulator',
+        result: {
+          summary: `${localSim.steps.length} hops · ${localSim.actions.length} alert(s) triggered`,
+          nodeMetrics: localSim.nodeMetrics,
+          actions: localSim.actions,
+        },
+      });
+      setOutputTab('debug');
+      showToast(`Simulated ${events.length} events → ${localSim.actions.length} alert(s)`);
+      return;
+    }
 
     setBusy(true);
     setCompileResult(null);
@@ -1166,31 +1634,98 @@ function CanvasFlowInner() {
       });
       setCompileResult({ ok: res.ok, status: res.status, path: '/api/graphs/simulate', result: json });
       if (res.ok && json.ok && activityStore) {
-        const waves = buildTraceWaves(nodes, edges, json, { stepDelayMs: 170 });
+        const waves = buildTraceWaves(nodesRef.current, edgesRef.current, json, { stepDelayMs: 170 });
         activityStore.playWaves(waves);
       }
-    } catch (error) {
-      const localSim = evaluateLocalFlow(nodes, edges, events);
+    } catch {
+      const localSim = evaluateGraphWithTrace(nodesRef.current, edgesRef.current, events);
+      setDebugTrace(localSim);
+      setDebugStepIndex(0);
       if (activityStore) {
-        const waves = buildTraceWaves(nodes, edges, localSim, { stepDelayMs: 170 });
+        const waves = buildTraceWaves(nodesRef.current, edgesRef.current, localSim, { stepDelayMs: 170 });
         activityStore.playWaves(waves);
       }
       setCompileResult({
         ok: true,
         status: 0,
-        path: 'local-simulator (offline fallback)',
-        result: { ...localSim, offlineFallback: true, detail: error.message },
+        path: 'browser-simulator (offline fallback)',
+        result: {
+          summary: `${localSim.steps.length} hops · ${localSim.actions.length} alert(s)`,
+          actions: localSim.actions,
+          nodeMetrics: localSim.nodeMetrics,
+        },
       });
     } finally {
       setBusy(false);
     }
-  };
+  }, [activityStore, buildGraph, isLocalMode, showToast]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const emitSyntheticEvent = useCallback(() => {
+    const source = nodesRef.current.find((n) => n.type === 'dataSource');
+    const pt = generateSyntheticPoint(
+      {
+        deviceId: String(source?.data?.deviceId || 'turbine-01'),
+        metric: String(source?.data?.metric || 'temperature'),
+        unit: String(source?.data?.unit || 'C'),
+        waveform: simWaveform,
+        baseline: simBaseline,
+        amplitude: simAmplitude,
+      },
+      simTickRef.current
+    );
+    simTickRef.current += 1;
+    setSimTicks(simTickRef.current);
+
+    if (typeof ingestTelemetryBatch === 'function') {
+      ingestTelemetryBatch([pt], { transport: 'demo-stream' });
+    }
+    const localSim = evaluateGraphWithTrace(nodesRef.current, edgesRef.current, [pt], simStateRef.current);
+    if (localSim.actions.length > 0) {
+      setLocalAlerts((prev) => [...localSim.actions.slice().reverse(), ...prev].slice(0, 80));
+    }
+    if (activityStore) {
+      activityStore.playWaves(buildTraceWaves(nodesRef.current, edgesRef.current, localSim, { stepDelayMs: 90 }));
+    }
+  }, [activityStore, ingestTelemetryBatch, simAmplitude, simBaseline, simWaveform]);
+
+  useEffect(() => {
+    if (!simRunning) return undefined;
+    const timer = setInterval(emitSyntheticEvent, Math.max(250, simIntervalMs));
+    return () => clearInterval(timer);
+  }, [simRunning, simIntervalMs, emitSyntheticEvent]);
+
+  const toggleLiveSim = useCallback(() => {
+    setSimRunning((prev) => {
+      const next = !prev;
+      if (next) {
+        setLocalRuleArmed(true);
+        showToast('Live browser simulation started');
+      } else {
+        showToast('Live simulation paused');
+      }
+      return next;
+    });
+  }, [showToast]);
 
   const activateGraph = async () => {
     const graph = buildGraph();
     if (graph.nodes.length === 0) {
-      setCompileResult({ ok: false, status: 0, path: '/api/graphs/compile', result: { error: 'Add at least one node before activating' } });
+      setCompileResult({ ok: false, status: 0, path: 'browser-runtime', result: { error: 'Add at least one node before activating' } });
       setOutputTab('output');
+      return;
+    }
+
+    if (isLocalMode) {
+      const compiled = compileGraphLocal(nodesRef.current, edgesRef.current);
+      setLocalRuleArmed(compiled.ok);
+      setCompileResult({
+        ok: compiled.ok,
+        status: compiled.ok ? 200 : 422,
+        path: 'browser-runtime (armed)',
+        result: { ...compiled, armedLocally: compiled.ok },
+      });
+      setOutputTab('output');
+      if (compiled.ok) showToast('Pipeline armed in browser engine');
       return;
     }
 
@@ -1210,14 +1745,28 @@ function CanvasFlowInner() {
       });
       setCompileResult({ ok: res.ok, status: res.status, path: '/api/graphs/compile (activate)', result: json });
       await refreshActive();
-    } catch (error) {
-      setCompileResult({ ok: false, status: 0, path: '/api/graphs/compile (activate)', result: { error: 'Request failed', detail: error.message, apiBase: API_BASE } });
+    } catch {
+      const compiled = compileGraphLocal(nodesRef.current, edgesRef.current);
+      setLocalRuleArmed(compiled.ok);
+      setCompileResult({
+        ok: compiled.ok,
+        status: 0,
+        path: 'browser-runtime (offline fallback)',
+        result: { ...compiled, armedLocally: compiled.ok },
+      });
     } finally {
       setBusy(false);
     }
   };
 
   const deactivateGraph = async (runtimeId = null) => {
+    if (isLocalMode || runtimeId === 'local') {
+      setLocalRuleArmed(false);
+      setSimRunning(false);
+      setCompileResult({ ok: true, status: 200, path: 'browser-runtime', result: { stopped: true } });
+      showToast('Browser pipeline stopped');
+      return;
+    }
     setBusy(true);
     setOutputTab('output');
     try {
@@ -1227,6 +1776,7 @@ function CanvasFlowInner() {
         body: JSON.stringify(runtimeId ? { runtimeId } : { all: true }),
       });
       setCompileResult({ ok: res.ok, status: res.status, path: '/api/graphs/deactivate', result: json });
+      setLocalRuleArmed(false);
       await refreshActive();
     } catch (error) {
       setCompileResult({ ok: false, status: 0, path: '/api/graphs/deactivate', result: { error: 'Request failed', detail: error.message, apiBase: API_BASE } });
@@ -1236,6 +1786,12 @@ function CanvasFlowInner() {
   };
 
   const activateSavedGraph = async (id) => {
+    if (String(id).startsWith('local-')) {
+      await loadGraph(id);
+      setLocalRuleArmed(true);
+      showToast('Loaded & armed local pipeline');
+      return;
+    }
     setSavedBusy(true);
     setOutputTab('output');
     try {
@@ -1250,7 +1806,7 @@ function CanvasFlowInner() {
   };
 
   const buildTestTelemetryPoints = () => {
-    const source = nodes.find((n) => n.type === 'dataSource');
+    const source = nodesRef.current.find((n) => n.type === 'dataSource');
     const deviceId = String(source?.data?.deviceId || 'turbine-01');
     const metric = String(source?.data?.metric || 'temperature');
     const unit = String(source?.data?.unit || 'C');
@@ -1269,6 +1825,30 @@ function CanvasFlowInner() {
   const sendTestTelemetry = async () => {
     const points = buildTestTelemetryPoints();
 
+    if (isLocalMode) {
+      if (typeof ingestTelemetryBatch === 'function') {
+        ingestTelemetryBatch(points, { transport: 'demo-stream' });
+      }
+      const localSim = evaluateGraphWithTrace(nodesRef.current, edgesRef.current, points);
+      setDebugTrace(localSim);
+      setDebugStepIndex(0);
+      if (localSim.actions.length > 0) {
+        setLocalAlerts((prev) => [...localSim.actions.slice().reverse(), ...prev].slice(0, 80));
+      }
+      if (activityStore) {
+        activityStore.playWaves(buildTraceWaves(nodesRef.current, edgesRef.current, localSim, { stepDelayMs: 130 }));
+      }
+      setCompileResult({
+        ok: true,
+        status: 200,
+        path: 'browser-telemetry',
+        result: { pushed: points.length, actionsTriggered: localSim.actions.length },
+      });
+      setOutputTab('telemetry');
+      showToast(`Pushed ${points.length} local events (${localSim.actions.length} alerts)`);
+      return;
+    }
+
     setBusy(true);
     setOutputTab('telemetry');
     try {
@@ -1279,8 +1859,8 @@ function CanvasFlowInner() {
       });
       setCompileResult({ ok: res.ok, status: res.status, path: '/api/telemetry/ingest', result: json });
       if (res.ok && json.activeRules > 0 && liveStatus !== 'live' && activityStore) {
-        const localSim = evaluateLocalFlow(nodes, edges, points);
-        activityStore.playWaves(buildTraceWaves(nodes, edges, localSim, { stepDelayMs: 130 }));
+        const localSim = evaluateLocalFlow(nodesRef.current, edgesRef.current, points);
+        activityStore.playWaves(buildTraceWaves(nodesRef.current, edgesRef.current, localSim, { stepDelayMs: 130 }));
       }
     } catch (error) {
       setCompileResult({ ok: false, status: 0, path: '/api/telemetry/ingest', result: { error: 'Request failed', detail: error.message, apiBase: API_BASE } });
@@ -1298,7 +1878,7 @@ function CanvasFlowInner() {
         ok: false,
         status: 0,
         path: 'ws:/ws (telemetry)',
-        result: { error: 'WebSocket is not connected. Sign in with a backend session to stream over WS.' },
+        result: { error: 'WebSocket is not connected. Use "Live Sim" or "Push Test Telemetry" in Browser Engine mode.' },
       });
       setOutputTab('output');
     }
@@ -1307,8 +1887,18 @@ function CanvasFlowInner() {
   const saveGraph = async () => {
     const name = graphName.trim();
     if (!name) {
-      setCompileResult({ ok: false, status: 0, path: '/api/graphs/saved', result: { error: 'Enter a graph name first' } });
+      setCompileResult({ ok: false, status: 0, path: 'local-storage', result: { error: 'Enter a graph name first' } });
       setOutputTab('output');
+      return;
+    }
+
+    if (isLocalMode || (loadedGraphId && String(loadedGraphId).startsWith('local-'))) {
+      const item = saveLocalGraph({ id: loadedGraphId, name, graph: buildGraph() });
+      setLoadedGraphId(item._id);
+      setCompileResult({ ok: true, status: 200, path: 'localStorage', result: { saved: item.name, id: item._id, localOnly: true } });
+      setOutputTab('output');
+      await fetchSavedGraphs();
+      showToast(`Saved "${item.name}" locally`);
       return;
     }
 
@@ -1324,14 +1914,43 @@ function CanvasFlowInner() {
       setOutputTab('output');
       if (res.ok && json.item?._id) setLoadedGraphId(String(json.item._id));
       await fetchSavedGraphs();
-    } catch (error) {
-      setCompileResult({ ok: false, status: 0, path, result: { error: 'Request failed', detail: error.message, apiBase: API_BASE } });
+    } catch {
+      const item = saveLocalGraph({ id: loadedGraphId, name, graph: buildGraph() });
+      setLoadedGraphId(item._id);
+      setCompileResult({ ok: true, status: 0, path: 'localStorage (fallback)', result: { saved: item.name, id: item._id, localOnly: true } });
+      await fetchSavedGraphs();
+      showToast(`Saved "${item.name}" locally`);
     } finally {
       setSavedBusy(false);
     }
   };
 
   const loadGraph = async (id) => {
+    if (String(id).startsWith('local-')) {
+      const item = loadLocalGraphs().find((g) => String(g._id) === String(id));
+      if (!item?.graph) return;
+      commitHistory();
+      activityStore?.clear({ resetCounts: true });
+      simStateRef.current = new Map();
+      setNodes(item.graph.nodes || []);
+      setEdges(item.graph.edges || []);
+      if (item.graph.viewport && reactFlowInstance?.setViewport) {
+        reactFlowInstance.setViewport(item.graph.viewport);
+      }
+      setSelectedNodeId(null);
+      setLoadedGraphId(String(item._id));
+      setGraphName(item.name || 'Local Pipeline');
+      setCompileResult({
+        ok: true,
+        status: 200,
+        path: 'localStorage',
+        result: { loaded: item.name, nodeCount: (item.graph.nodes || []).length, edgeCount: (item.graph.edges || []).length },
+      });
+      setOutputTab('output');
+      showToast(`Loaded "${item.name}"`);
+      return;
+    }
+
     setSavedBusy(true);
     try {
       const { res, json } = await request(`/api/graphs/saved/${id}`);
@@ -1359,6 +1978,7 @@ function CanvasFlowInner() {
         ...(edge.data && typeof edge.data === 'object' ? { data: edge.data } : {}),
       }));
 
+      commitHistory();
       activityStore?.clear({ resetCounts: true });
       setNodes(nextNodes);
       setEdges(nextEdges);
@@ -1384,6 +2004,13 @@ function CanvasFlowInner() {
 
   const deleteGraph = async (id) => {
     if (!window.confirm('Delete this saved graph?')) return;
+    if (String(id).startsWith('local-')) {
+      deleteLocalGraph(id);
+      if (loadedGraphId === id) setLoadedGraphId(null);
+      await fetchSavedGraphs();
+      showToast('Deleted local graph');
+      return;
+    }
     setSavedBusy(true);
     try {
       const { res, json } = await request(`/api/graphs/saved/${id}`, { method: 'DELETE' });
@@ -1399,6 +2026,109 @@ function CanvasFlowInner() {
     }
   };
 
+  // Global IDE keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      const mod = e.ctrlKey || e.metaKey;
+      const tag = (e.target?.tagName || '').toLowerCase();
+      const isEditing = tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable;
+
+      if (mod && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((open) => !open);
+        return;
+      }
+
+      if (isEditing) return;
+
+      if (mod && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        handleUndo();
+      } else if (mod && ((e.key.toLowerCase() === 'z' && e.shiftKey) || e.key.toLowerCase() === 'y')) {
+        e.preventDefault();
+        handleRedo();
+      } else if (mod && e.key.toLowerCase() === 'c') {
+        if (getSelectedIds().length > 0) {
+          e.preventDefault();
+          handleCopy();
+        }
+      } else if (mod && e.key.toLowerCase() === 'v') {
+        if (clipboardRef.current?.nodes?.length) {
+          e.preventDefault();
+          handlePaste();
+        }
+      } else if (mod && e.key.toLowerCase() === 'd') {
+        if (getSelectedIds().length > 0) {
+          e.preventDefault();
+          handleDuplicate();
+        }
+      } else if (mod && e.key.toLowerCase() === 'l') {
+        e.preventDefault();
+        runAutoLayout('LR');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [getSelectedIds, handleCopy, handleDuplicate, handlePaste, handleRedo, handleUndo, runAutoLayout]);
+
+  const commandPaletteItems = useMemo(() => {
+    const items = [
+      { id: 'cmd-sim', category: 'Run & Debug', icon: '▶', label: 'Simulate & Open Step Debugger', desc: 'Execute graph locally with Input→Output snapshots', shortcut: '', run: simulateGraph },
+      { id: 'cmd-live-sim', category: 'Run & Debug', icon: '📡', label: simRunning ? 'Stop Live Browser Simulator' : 'Start Live Browser Simulator', desc: 'Stream synthetic waveforms directly into the canvas', run: toggleLiveSim },
+      { id: 'cmd-validate', category: 'Run & Debug', icon: '✓', label: 'Validate Graph', desc: 'Run Kahn cycle detection & DSL checks', run: validateGraph },
+      { id: 'cmd-compile', category: 'Run & Debug', icon: '⚙', label: 'Compile Graph Plan', desc: 'Analyze topological stages and execution engines', run: compileGraph },
+      { id: 'cmd-layout-lr', category: 'Canvas IDE', icon: '⊞', label: 'Auto-Layout (Left → Right)', desc: 'Arrange nodes into clean topological layers', shortcut: 'Ctrl+L', run: () => runAutoLayout('LR') },
+      { id: 'cmd-layout-tb', category: 'Canvas IDE', icon: '⊟', label: 'Auto-Layout (Top → Bottom)', desc: 'Vertical layered DAG arrangement', run: () => runAutoLayout('TB') },
+      { id: 'cmd-fit', category: 'Canvas IDE', icon: '⛶', label: 'Fit View', desc: 'Center and zoom canvas to show all nodes', run: () => reactFlowInstance?.fitView?.({ padding: 0.2, duration: 250 }) },
+      { id: 'cmd-undo', category: 'Canvas IDE', icon: '↩', label: 'Undo', shortcut: 'Ctrl+Z', run: handleUndo },
+      { id: 'cmd-redo', category: 'Canvas IDE', icon: '↪', label: 'Redo', shortcut: 'Ctrl+Shift+Z', run: handleRedo },
+      { id: 'cmd-dup', category: 'Canvas IDE', icon: '⧉', label: 'Duplicate Selected Node(s)', shortcut: 'Ctrl+D', run: handleDuplicate },
+      { id: 'cmd-export', category: 'File', icon: '⤓', label: 'Export Graph as JSON', desc: 'Download .nexusflow.json', run: exportGraphJson },
+      { id: 'cmd-import', category: 'File', icon: '⤒', label: 'Import Graph from JSON', desc: 'Load a saved .json pipeline file', run: triggerImportJson },
+      { id: 'cmd-new', category: 'File', icon: '✦', label: 'New Blank Canvas', run: newGraph },
+      { id: 'cmd-fx', category: 'View', icon: '✨', label: activityMeta.fxEnabled ? 'Pause Flow Glow FX' : 'Enable Flow Glow FX', run: () => activityStore?.setFxEnabled(!activityMeta.fxEnabled) },
+      { id: 'cmd-view-canvas', category: 'View', icon: '🧩', label: 'Switch to Rule Canvas', run: () => setWorkspaceMode('canvas') },
+      { id: 'cmd-view-dash', category: 'View', icon: '📈', label: 'Switch to Live Dashboard', run: () => setWorkspaceMode('dashboard') },
+      { id: 'cmd-view-split', category: 'View', icon: '◫', label: 'Switch to Split View', run: () => setWorkspaceMode('split') },
+      { id: 'tpl-default', category: 'Templates', icon: '🔥', label: 'Load Template: Turbine Overheat', run: () => loadTemplate('default') },
+      { id: 'tpl-anomaly', category: 'Templates', icon: '〰', label: 'Load Template: Vibration Anomaly', run: () => loadTemplate('anomaly') },
+      { id: 'tpl-expr', category: 'Templates', icon: '🚀', label: 'Load Template: Dynamic Expression DSL', run: () => loadTemplate('expression') },
+      { id: 'tpl-fanout', category: 'Templates', icon: '🌿', label: 'Load Template: Multi-Channel Fan-Out', run: () => loadTemplate('fanout') },
+    ];
+    for (const group of NODE_LIBRARY) {
+      for (const node of group.items) {
+        items.push({
+          id: `add-${group.category}-${node.label}`,
+          category: 'Add Node',
+          icon: node.icon || '＋',
+          label: `Add ${node.label}`,
+          desc: node.desc,
+          keywords: `${group.category} ${node.tag || ''}`,
+          run: () => addNode(node.type, node.defaults),
+        });
+      }
+    }
+    return items;
+  }, [
+    activityMeta.fxEnabled,
+    activityStore,
+    addNode,
+    compileGraph,
+    exportGraphJson,
+    handleDuplicate,
+    handleRedo,
+    handleUndo,
+    loadTemplate,
+    newGraph,
+    reactFlowInstance,
+    runAutoLayout,
+    simRunning,
+    simulateGraph,
+    toggleLiveSim,
+    triggerImportJson,
+    validateGraph,
+  ]);
+
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -1413,7 +2143,7 @@ function CanvasFlowInner() {
           </span>
           <span className={`rule-pill ${isActive ? 'active' : ''}`}>
             {isActive
-              ? `${activeRules.length} rule${activeRules.length === 1 ? '' : 's'} active`
+              ? `${activeRules.length + (localRuleArmed ? 1 : 0)} rule${activeRules.length + (localRuleArmed ? 1 : 0) === 1 ? '' : 's'} active`
               : 'No active rules'}
           </span>
           {lastError ? <span className="live-error">{lastError}</span> : null}
@@ -1454,29 +2184,57 @@ function CanvasFlowInner() {
               Split View
             </button>
           </div>
-          <div className="toolbar-group">
-            <button onClick={() => loadTemplate('default')} title="Load default turbine pipeline">Turbine Template</button>
-            <button onClick={() => loadTemplate('anomaly')} title="Load vibration anomaly pipeline">Anomaly Template</button>
+          <div className="toolbar-group ide-edit-group" role="group" aria-label="Edit actions">
+            <button type="button" onClick={handleUndo} disabled={history.past.length === 0} title="Undo (Ctrl+Z)">↩</button>
+            <button type="button" onClick={handleRedo} disabled={history.future.length === 0} title="Redo (Ctrl+Shift+Z)">↪</button>
+            <button type="button" onClick={handleDuplicate} disabled={!selectedNodeId} title="Duplicate Selected (Ctrl+D)">⧉</button>
+            <button type="button" onClick={() => runAutoLayout('LR')} disabled={nodes.length === 0} title="Auto-Layout DAG (Ctrl+L)">⊞ Layout</button>
           </div>
-          <button onClick={validateGraph} disabled={busy}>Validate</button>
-          <button onClick={compileGraph} disabled={busy}>Compile</button>
-          <button onClick={simulateGraph} disabled={busy}>Simulate</button>
-          <button className="primary" onClick={activateGraph} disabled={busy}>
-            {isActive ? 'Activate / Update' : 'Activate Live'}
+          <div className="toolbar-group">
+            <select
+              className="ide-template-select"
+              value=""
+              aria-label="Load preset template"
+              onChange={(e) => {
+                if (e.target.value) loadTemplate(e.target.value);
+              }}
+            >
+              <option value="">Templates…</option>
+              <option value="default">Turbine Overheat</option>
+              <option value="anomaly">Vibration Anomaly</option>
+              <option value="expression">Expression DSL Pipeline</option>
+              <option value="fanout">Multi-Channel Fan-Out</option>
+            </select>
+            <button type="button" onClick={triggerImportJson} title="Import graph JSON">⤒ Import</button>
+            <button type="button" onClick={exportGraphJson} title="Export graph JSON">⤓ Export</button>
+          </div>
+          <button type="button" onClick={validateGraph} disabled={busy}>Validate</button>
+          <button type="button" onClick={compileGraph} disabled={busy}>Compile</button>
+          <button type="button" onClick={simulateGraph} disabled={busy}>Simulate</button>
+          <button type="button" className="primary" onClick={activateGraph} disabled={busy}>
+            {isActive ? 'Armed' : 'Activate'}
           </button>
           {isActive && (
-            <button className="danger" onClick={() => deactivateGraph(null)} disabled={busy}>Stop All</button>
+            <button type="button" className="danger" onClick={() => deactivateGraph(null)} disabled={busy}>Stop</button>
           )}
-          <button onClick={sendTestTelemetry} disabled={busy}>Push Test Telemetry</button>
+          <button type="button" onClick={sendTestTelemetry} disabled={busy}>Push Test</button>
           <button
-            onClick={sendWsTestTelemetry}
-            disabled={busy || liveStatus !== 'live'}
-            title={liveStatus === 'live' ? 'Stream test telemetry directly over WebSocket into RxJS pipelines' : 'WebSocket must be live to stream over WS'}
+            type="button"
+            className="ide-cmd-btn"
+            onClick={() => setPaletteOpen(true)}
+            title="Open Command Palette (Ctrl+K)"
           >
-            Push via WS
+            <span>Commands</span>
+            <kbd className="ide-kbd">⌘K</kbd>
           </button>
-          <button onClick={serializeGraphAction}>Serialize</button>
         </div>
+        <input
+          ref={importInputRef}
+          type="file"
+          accept=".json,application/json"
+          style={{ display: 'none' }}
+          onChange={handleImportFile}
+        />
       </header>
 
       {/* Mobile Workspace View Switcher (< 960px) */}
@@ -1534,8 +2292,8 @@ function CanvasFlowInner() {
             wsUrl={wsUrl}
             subscribe={subscribe}
             telemetrySeries={telemetrySeries}
-            alerts={alerts}
-            activeRulesCount={activeRules.length}
+            alerts={allAlerts}
+            activeRulesCount={activeRules.length + (localRuleArmed ? 1 : 0)}
             nodes={nodes}
             onPushTestTelemetry={sendTestTelemetry}
             onPushWsTelemetry={sendWsTestTelemetry}
@@ -1639,6 +2397,7 @@ function CanvasFlowInner() {
                     <div className="saved-item" key={item._id}>
                       <button className="saved-load" onClick={() => loadGraph(item._id)} title={`Load ${item.name}`}>
                         {item.name}
+                        {item.localOnly && <span className="offline-tag" style={{ marginLeft: 6 }}>local</span>}
                       </button>
                       <button
                         className={`saved-activate ${ruleRunning ? 'active' : ''}`}
@@ -1657,16 +2416,28 @@ function CanvasFlowInner() {
           </div>
 
           <div className="palette-help">
+            <div><strong>Shortcuts:</strong> <code>Ctrl+K</code> palette · <code>Ctrl+Z</code> undo · <code>Ctrl+D</code> duplicate · <code>Ctrl+L</code> layout</div>
             <div><strong>Flow:</strong> Data Source → Math Operation(s) → Action Trigger</div>
-            <div><strong>Drag &amp; Drop:</strong> Drag nodes anywhere onto the canvas.</div>
-            <div><strong>Live rule:</strong> Activate Live, then Push Test Telemetry.</div>
-            <div><strong>Multi-rule:</strong> ▶ on a saved graph keeps it running alongside others.</div>
+            <div><strong>Local Engine:</strong> Runs 100% in-browser with zero backend needed.</div>
             <div><strong>WS:</strong> <code>{wsUrl}</code></div>
-            <div><strong>API:</strong> <code>{API_BASE || 'same origin (/api proxy)'}</code></div>
           </div>
         </aside>
 
         <section className="canvas-wrap" ref={reactFlowWrapper}>
+          <LiveSimulatorBar
+            running={simRunning}
+            waveform={simWaveform}
+            intervalMs={simIntervalMs}
+            baseline={simBaseline}
+            amplitude={simAmplitude}
+            tickCount={simTicks}
+            onToggle={toggleLiveSim}
+            onChangeWaveform={setSimWaveform}
+            onChangeInterval={setSimIntervalMs}
+            onChangeBaseline={setSimBaseline}
+            onChangeAmplitude={setSimAmplitude}
+            onPulseOnce={emitSyntheticEvent}
+          />
           <ReactFlow
             nodes={nodes}
             edges={edges}
@@ -1728,14 +2499,14 @@ function CanvasFlowInner() {
                 {activityMeta.fxEnabled ? 'FX On' : 'FX Off'}
               </button>
             </Panel>
-            <Panel position="top-right" className={`live-alert-panel ${alerts.length ? 'active' : ''}`}>
-              <div className="live-alert-title">Live Alerts <span>{alerts.length}</span></div>
-              {alerts[0] ? (
+            <Panel position="top-right" className={`live-alert-panel ${allAlerts.length ? 'active' : ''}`}>
+              <div className="live-alert-title">Live Alerts <span>{allAlerts.length}</span></div>
+              {allAlerts[0] ? (
                 <>
-                  <div className="live-alert-message">{alerts[0].message}</div>
+                  <div className="live-alert-message">{allAlerts[0].message}</div>
                   <div className="live-alert-meta">
-                    {alerts[0].ruleName ? `${alerts[0].ruleName} · ` : ''}
-                    {alerts[0].label || alerts[0].nodeId} · {formatTime(alerts[0].triggeredAt || alerts[0].createdAt)}
+                    {allAlerts[0].ruleName ? `${allAlerts[0].ruleName} · ` : ''}
+                    {allAlerts[0].label || allAlerts[0].nodeId} · {formatTime(allAlerts[0].triggeredAt || allAlerts[0].createdAt)}
                   </div>
                 </>
               ) : (
@@ -1748,17 +2519,34 @@ function CanvasFlowInner() {
         <aside className="sidebar sidebar-week2">
           <div className="sidebar-section">
             <div className="sidebar-header">
-              <h2>Active Rules{activeRules.length ? ` (${activeRules.length})` : ''}</h2>
-              {activeRules.length > 0 && (
+              <h2>Active Rules{(activeRules.length + (localRuleArmed ? 1 : 0)) ? ` (${activeRules.length + (localRuleArmed ? 1 : 0)})` : ''}</h2>
+              {(activeRules.length > 0 || localRuleArmed) && (
                 <button className="danger" onClick={() => deactivateGraph(null)} disabled={busy}>Stop all</button>
               )}
             </div>
-            {activeRules.length === 0 ? (
+            {activeRules.length === 0 && !localRuleArmed ? (
               <div className="config-empty">
-                No rules running. Activate the canvas or press ▶ on a saved graph.
+                No rules running. Click <strong>Activate</strong> or <strong>Live Sim</strong> to run in-browser.
               </div>
             ) : (
               <div className="active-rule-list">
+                {localRuleArmed && (
+                  <div className="active-rule-item" key="local-browser-runtime">
+                    <div className="active-rule-top">
+                      <span className="active-rule-name">{graphName || 'Browser Pipeline'} <span className="offline-tag">browser</span></span>
+                      <button
+                        className="saved-delete"
+                        onClick={() => deactivateGraph('local')}
+                        title="Stop browser runtime"
+                      >
+                        ×
+                      </button>
+                    </div>
+                    <div className="active-rule-meta">
+                      local engine · {nodes.length} nodes · {edges.length} wires{simRunning ? ' · streaming' : ''}
+                    </div>
+                  </div>
+                )}
                 {activeRules.map((rule) => (
                   <div className="active-rule-item" key={rule.runtimeId}>
                     <div className="active-rule-top">
@@ -1802,8 +2590,11 @@ function CanvasFlowInner() {
             <div className="sidebar-header">
               <div className="tab-row">
                 <button className={`tab ${outputTab === 'output' ? 'active' : ''}`} onClick={() => setOutputTab('output')}>Output</button>
+                <button className={`tab ${outputTab === 'debug' ? 'active' : ''}`} onClick={() => setOutputTab('debug')}>
+                  Debug{debugTrace?.steps?.length ? ` (${debugTrace.steps.length})` : ''}
+                </button>
                 <button className={`tab ${outputTab === 'alerts' ? 'active' : ''}`} onClick={() => setOutputTab('alerts')}>
-                  Alerts{alerts.length ? ` (${alerts.length})` : ''}
+                  Alerts{allAlerts.length ? ` (${allAlerts.length})` : ''}
                 </button>
                 <button className={`tab ${outputTab === 'telemetry' ? 'active' : ''}`} onClick={() => setOutputTab('telemetry')}>Live Data</button>
                 <button
@@ -1817,7 +2608,7 @@ function CanvasFlowInner() {
                 </button>
               </div>
               <div className="header-actions">
-                {outputTab === 'alerts' && alerts.length > 0 && <button onClick={clearAlerts}>Clear</button>}
+                {outputTab === 'alerts' && allAlerts.length > 0 && <button onClick={clearAllAlerts}>Clear</button>}
                 {outputTab === 'output' && compileResult && <button onClick={clearCompileResult}>Clear Result</button>}
                 {outputTab === 'output' && serialized && !compileResult && <button onClick={clearSerialized}>Clear</button>}
               </div>
@@ -1827,10 +2618,26 @@ function CanvasFlowInner() {
                 <pre className="json-preview">{
                   compileResult
                     ? JSON.stringify(compileResult, null, 2)
-                    : (serialized || 'Use "Serialize Graph", "Validate", "Compile", or "Activate Live" to view output.')
+                    : (serialized || 'Use "Validate", "Compile", "Simulate", or press Ctrl+K for the Command Palette.')
                 }</pre>
               )}
-              {outputTab === 'alerts' && <AlertsPanel alerts={alerts} isActive={isActive} />}
+              {outputTab === 'debug' && (
+                <StepDebuggerPanel
+                  trace={debugTrace}
+                  stepIndex={debugStepIndex}
+                  playing={debugPlaying}
+                  onStepChange={setDebugStepIndex}
+                  onTogglePlay={setDebugPlaying}
+                  onReset={() => {
+                    setDebugPlaying(false);
+                    setDebugStepIndex(0);
+                    setDebugTrace(null);
+                  }}
+                  onRunTrace={runDebugTrace}
+                  onSelectNode={(nodeId) => setSelectedNodeId(nodeId)}
+                />
+              )}
+              {outputTab === 'alerts' && <AlertsPanel alerts={allAlerts} isActive={isActive} />}
               {outputTab === 'telemetry' && (
                 <TelemetryPanel
                   points={telemetry}
@@ -1860,8 +2667,8 @@ function CanvasFlowInner() {
               wsUrl={wsUrl}
               subscribe={subscribe}
               telemetrySeries={telemetrySeries}
-              alerts={alerts}
-              activeRulesCount={activeRules.length}
+              alerts={allAlerts}
+              activeRulesCount={activeRules.length + (localRuleArmed ? 1 : 0)}
               nodes={nodes}
               onPushTestTelemetry={sendTestTelemetry}
               onPushWsTelemetry={sendWsTestTelemetry}
@@ -1871,6 +2678,16 @@ function CanvasFlowInner() {
           </div>
         )}
       </main>
+      )}
+      <CommandPaletteModal
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        commands={commandPaletteItems}
+      />
+      {toastMsg && (
+        <div className="ide-toast" role="status" aria-live="polite">
+          {toastMsg}
+        </div>
       )}
     </div>
   );
