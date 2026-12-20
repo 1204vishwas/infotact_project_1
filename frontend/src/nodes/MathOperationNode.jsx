@@ -1,6 +1,6 @@
 import React, { memo } from 'react';
 import { Handle, Position } from 'reactflow';
-import { useCanvasActivityMeta, useNodeActivity } from '../context/CanvasActivityContext';
+import { useCanvasActivityMeta, useNodeActivity, useNodeDebugFocus } from '../context/CanvasActivityContext';
 
 function formatNodeValue(value, unit) {
   if (value === null || value === undefined || value === '') return null;
@@ -274,6 +274,7 @@ export const MathOperationNode = memo(function MathOperationNode({ id, data = {}
   const { label, kind = 'threshold', field } = data;
   const config = getMathConfig(kind, data);
   const activity = useNodeActivity(id);
+  const debugFocus = useNodeDebugFocus(id);
   const meta = useCanvasActivityMeta();
   const isFlowActive = Boolean(meta.fxEnabled && activity?.active);
   const isFiltered = Boolean(isFlowActive && activity?.status === 'filtered');
@@ -287,10 +288,16 @@ export const MathOperationNode = memo(function MathOperationNode({ id, data = {}
         selected ? 'selected' : '',
         isPassed ? 'node-flow-active' : '',
         isFiltered ? 'node-flow-filtered' : '',
+        debugFocus ? `node-debug-focus status-${debugFocus.status}` : '',
       ]
         .filter(Boolean)
         .join(' ')}
     >
+      {debugFocus && (
+        <span className={`node-debug-pill status-${debugFocus.status}`}>
+          STEP {debugFocus.stepNumber}
+        </span>
+      )}
       {/* Target (Input) Handle */}
       <Handle
         type="target"

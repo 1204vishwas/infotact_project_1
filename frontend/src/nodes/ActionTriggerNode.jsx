@@ -1,6 +1,6 @@
 import React, { memo } from 'react';
 import { Handle, Position } from 'reactflow';
-import { useCanvasActivityMeta, useNodeActivity } from '../context/CanvasActivityContext';
+import { useCanvasActivityMeta, useNodeActivity, useNodeDebugFocus } from '../context/CanvasActivityContext';
 
 function formatNodeValue(value, unit) {
   if (value === null || value === undefined || value === '') return null;
@@ -95,6 +95,7 @@ export const ActionTriggerNode = memo(function ActionTriggerNode({ id, data = {}
   const cooldownMs = Number(data.cooldownMs || 0);
   const hasSecret = Boolean(data.secret);
   const activity = useNodeActivity(id);
+  const debugFocus = useNodeDebugFocus(id);
   const meta = useCanvasActivityMeta();
   const isTriggered = Boolean(meta.fxEnabled && activity?.active);
   const liveValue = formatNodeValue(activity?.value, activity?.unit);
@@ -105,10 +106,16 @@ export const ActionTriggerNode = memo(function ActionTriggerNode({ id, data = {}
         'node-card action custom-node action-trigger-node',
         selected ? 'selected' : '',
         isTriggered ? `node-flow-alert flow-severity-${severity}` : '',
+        debugFocus ? `node-debug-focus status-${debugFocus.status}` : '',
       ]
         .filter(Boolean)
         .join(' ')}
     >
+      {debugFocus && (
+        <span className={`node-debug-pill status-${debugFocus.status}`}>
+          STEP {debugFocus.stepNumber}
+        </span>
+      )}
       {/* Target (Input) Handle */}
       <Handle
         type="target"

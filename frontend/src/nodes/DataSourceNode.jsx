@@ -1,6 +1,6 @@
 import React, { memo } from 'react';
 import { Handle, Position } from 'reactflow';
-import { useCanvasActivityMeta, useNodeActivity } from '../context/CanvasActivityContext';
+import { useCanvasActivityMeta, useNodeActivity, useNodeDebugFocus } from '../context/CanvasActivityContext';
 
 function formatNodeValue(value, unit) {
   if (value === null || value === undefined || value === '') return null;
@@ -26,6 +26,7 @@ export const DataSourceNode = memo(function DataSourceNode({ id, data = {}, sele
   const { label, kind = 'sensor', deviceId, metric, unit, status = 'streaming' } = data;
   const kindConfig = getKindConfig(kind);
   const activity = useNodeActivity(id);
+  const debugFocus = useNodeDebugFocus(id);
   const meta = useCanvasActivityMeta();
   const isFlowActive = Boolean(meta.fxEnabled && activity?.active);
   const liveValue = formatNodeValue(activity?.value, activity?.unit || unit);
@@ -36,10 +37,16 @@ export const DataSourceNode = memo(function DataSourceNode({ id, data = {}, sele
         'node-card source custom-node data-source-node',
         selected ? 'selected' : '',
         isFlowActive ? 'node-flow-active' : '',
+        debugFocus ? `node-debug-focus status-${debugFocus.status}` : '',
       ]
         .filter(Boolean)
         .join(' ')}
     >
+      {debugFocus && (
+        <span className={`node-debug-pill status-${debugFocus.status}`}>
+          STEP {debugFocus.stepNumber}
+        </span>
+      )}
       {/* Node Header */}
       <div className="custom-node-header">
         <div className="custom-node-type-wrap">
