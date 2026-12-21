@@ -243,6 +243,7 @@ export function CanvasMultiStreamChart({
               <button
                 key={s.key}
                 type="button"
+                aria-pressed={!hidden}
                 className={`stream-legend-pill ${hidden ? 'muted' : ''}`}
                 onClick={() => onToggleSeries?.(s.key)}
                 title={hidden ? `Show ${s.label}` : `Hide ${s.label}`}

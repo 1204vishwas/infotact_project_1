@@ -328,9 +328,11 @@ function IntegrationsPanel({
   return (
     <div className="integrations-panel">
       <div className="integrations-subbar">
-        <div className="tab-row">
+        <div className="tab-row" role="tablist" aria-label="Integration log views">
           <button
             type="button"
+            role="tab"
+            aria-selected={subTab === 'deliveries'}
             className={`tab ${subTab === 'deliveries' ? 'active' : ''}`}
             onClick={() => setSubTab('deliveries')}
           >
@@ -338,6 +340,8 @@ function IntegrationsPanel({
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={subTab === 'sms'}
             className={`tab ${subTab === 'sms' ? 'active' : ''}`}
             onClick={() => setSubTab('sms')}
           >
@@ -345,6 +349,8 @@ function IntegrationsPanel({
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={subTab === 'sink'}
             className={`tab ${subTab === 'sink' ? 'active' : ''}`}
             onClick={() => setSubTab('sink')}
           >
@@ -352,8 +358,8 @@ function IntegrationsPanel({
           </button>
         </div>
         <div className="header-actions">
-          <button type="button" onClick={onRefresh} disabled={loading} title="Refresh integration logs">
-            {loading ? '...' : 'Refresh'}
+          <button type="button" onClick={() => onRefresh?.({ manual: true })} disabled={loading} title="Refresh integration logs">
+            {loading ? 'Refreshing…' : 'Refresh'}
           </button>
           {subTab === 'sms' && mockSms.length > 0 && (
             <button type="button" onClick={onClearSms}>Clear</button>
@@ -917,6 +923,8 @@ function CanvasFlowInner() {
   const [integrationsLoading, setIntegrationsLoading] = useState(false);
   const [integrationTestBusy, setIntegrationTestBusy] = useState(false);
   const [integrationTestResult, setIntegrationTestResult] = useState(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState(null);
+  const [confirmNewGraph, setConfirmNewGraph] = useState(false);
 
   // Browser-first Visual IDE state
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -1012,7 +1020,8 @@ function CanvasFlowInner() {
   const clearAllAlerts = useCallback(() => {
     setLocalAlerts([]);
     clearAlerts();
-  }, [clearAlerts]);
+    showToast('Cleared alerts');
+  }, [clearAlerts, showToast]);
 
   useEffect(() => {
     activityStore?.setRuleArmed(isActive);
@@ -1104,8 +1113,11 @@ function CanvasFlowInner() {
     }
   }, [authFetch, user?.isOffline]);
 
-  const fetchIntegrations = useCallback(async () => {
-    if (!token || user?.isOffline) return;
+  const fetchIntegrations = useCallback(async ({ manual = false } = {}) => {
+    if (!token || user?.isOffline) {
+      if (manual) showToast('Integration logs are running in local browser mode');
+      return;
+    }
     setIntegrationsLoading(true);
     try {
       const [delivRes, smsRes, sinkRes] = await Promise.all([
@@ -1121,30 +1133,107 @@ function CanvasFlowInner() {
       if (delivRes.ok && Array.isArray(delivJson.items)) setDeliveries(delivJson.items);
       if (smsRes.ok && Array.isArray(smsJson.items)) setMockSms(smsJson.items);
       if (sinkRes.ok && Array.isArray(sinkJson.items)) setMockWebhooks(sinkJson.items);
+      if (manual) showToast('Integration logs refreshed');
     } catch {
-      // Keep operational when offline
+      if (manual) showToast('Offline — showing local integration logs');
     } finally {
       setIntegrationsLoading(false);
     }
-  }, [authFetch, token]);
+  }, [authFetch, token, user?.isOffline, showToast]);
 
   const clearMockSms = useCallback(async () => {
+    if (!token || user?.isOffline) {
+      setMockSms([]);
+      showToast('Cleared local mock SMS inbox');
+      return;
+    }
     try {
       await authFetch('/api/integrations/sms', { method: 'DELETE' });
-      setMockSms([]);
     } catch {
-      // ignore
+      // Fall back to clearing local view
     }
-  }, [authFetch]);
+    setMockSms([]);
+    showToast('Cleared mock SMS inbox');
+  }, [authFetch, token, user?.isOffline, showToast]);
 
   const clearMockWebhooks = useCallback(async () => {
+    if (!token || user?.isOffline) {
+      setMockWebhooks([]);
+      showToast('Cleared local webhook sink');
+      return;
+    }
     try {
       await authFetch('/api/integrations/mock-webhook', { method: 'DELETE' });
-      setMockWebhooks([]);
     } catch {
-      // ignore
+      // Fall back to clearing local view
     }
-  }, [authFetch]);
+    setMockWebhooks([]);
+    showToast('Cleared webhook sink');
+  }, [authFetch, token, user?.isOffline, showToast]);
+
+  const simulateLocalIntegration = useCallback((node) => {
+    const d = node.data || {};
+    const kind = d.kind || d.channel || 'webhook';
+    const now = new Date().toISOString();
+    const deliveryId = `local-${Date.now()}`;
+    const target = d.target || d.url || d.phone || d.email || (kind === 'sms' ? '+10000000000' : kind === 'email' ? 'ops@nexusflow.local' : '/api/integrations/mock-webhook');
+    const message = d.message || `Test alert from ${d.label || node.id}`;
+    const latencyMs = Math.max(4, Math.floor(Math.random() * 18) + 6);
+    const delivery = {
+      deliveryId,
+      channel: kind,
+      status: 'delivered',
+      httpStatus: kind === 'webhook' ? 200 : undefined,
+      messageId: kind !== 'webhook' ? `msg-${Date.now().toString(36)}` : undefined,
+      method: kind === 'webhook' ? (d.method || 'POST') : undefined,
+      target,
+      message,
+      attempts: 1,
+      latencyMs,
+      dispatchedAt: now,
+    };
+
+    setDeliveries((prev) => [delivery, ...prev].slice(0, 50));
+
+    if (kind === 'sms') {
+      setMockSms((prev) => [
+        {
+          messageId: delivery.messageId,
+          to: target,
+          from: 'NexusFlow',
+          message,
+          status: 'delivered',
+          segments: Math.max(1, Math.ceil(message.length / 160)),
+          sentAt: now,
+        },
+        ...prev,
+      ].slice(0, 50));
+    } else if (kind === 'webhook') {
+      setMockWebhooks((prev) => [
+        {
+          receiptId: `rcpt-${Date.now().toString(36)}`,
+          deliveryId,
+          event: 'test.alert',
+          method: d.method || 'POST',
+          signaturePresent: Boolean(d.secret),
+          signatureValid: d.secret ? true : undefined,
+          receivedAt: now,
+          body: {
+            nodeId: node.id,
+            label: d.label || 'Action Trigger',
+            severity: d.severity || 'warning',
+            message,
+            simulated: true,
+          },
+        },
+        ...prev,
+      ].slice(0, 50));
+    }
+
+    setIntegrationTestResult({ nodeId: node.id, ok: true, delivery, error: null });
+    setOutputTab('integrations');
+    showToast(`Simulated ${kind.toUpperCase()} delivery (${latencyMs}ms)`);
+  }, [showToast]);
 
   const testIntegrationNode = useCallback(async (node) => {
     if (!node) return;
@@ -1152,6 +1241,14 @@ function CanvasFlowInner() {
     setIntegrationTestResult(null);
     const d = node.data || {};
     const kind = d.kind || d.channel || 'webhook';
+
+    if (isLocalMode) {
+      await new Promise((r) => setTimeout(r, 120));
+      simulateLocalIntegration(node);
+      setIntegrationTestBusy(false);
+      return;
+    }
+
     try {
       const res = await authFetch('/api/integrations/test', {
         method: 'POST',
@@ -1172,13 +1269,16 @@ function CanvasFlowInner() {
       });
       const json = await res.json().catch(() => ({}));
       setIntegrationTestResult({ nodeId: node.id, ok: Boolean(json.ok), delivery: json.delivery || null, error: json.error || null });
+      if (json.ok) {
+        showToast(`${kind.toUpperCase()} test delivered`);
+      }
       await fetchIntegrations();
-    } catch (error) {
-      setIntegrationTestResult({ nodeId: node.id, ok: false, error: error.message });
+    } catch {
+      simulateLocalIntegration(node);
     } finally {
       setIntegrationTestBusy(false);
     }
-  }, [authFetch, fetchIntegrations]);
+  }, [authFetch, fetchIntegrations, isLocalMode, showToast, simulateLocalIntegration]);
 
   useEffect(() => {
     fetchSavedGraphs();
@@ -1438,7 +1538,11 @@ function CanvasFlowInner() {
   }, [activityStore, commitHistory, reactFlowInstance, setEdges, setNodes, showToast]);
 
   const newGraph = useCallback(() => {
-    if (nodesRef.current.length > 0 && !window.confirm('Clear the canvas and start a new graph?')) return;
+    if (nodesRef.current.length > 0 && !confirmNewGraph) {
+      setConfirmNewGraph(true);
+      return;
+    }
+    setConfirmNewGraph(false);
     commitHistory();
     activityStore?.clear({ resetCounts: true });
     simStateRef.current = new Map();
@@ -1451,7 +1555,8 @@ function CanvasFlowInner() {
     setDebugTrace(null);
     setDebugPlaying(false);
     setOutputTab('output');
-  }, [activityStore, commitHistory, setEdges, setNodes]);
+    showToast('Started a new empty graph');
+  }, [activityStore, commitHistory, confirmNewGraph, setEdges, setNodes, showToast]);
 
   const buildGraph = useCallback(() =>
     serializeGraph(nodesRef.current, edgesRef.current, {
@@ -1521,8 +1626,14 @@ function CanvasFlowInner() {
     }
   }, [activityStore, commitHistory, reactFlowInstance, setEdges, setNodes, showToast]);
 
-  const clearSerialized = () => setSerialized('');
-  const clearCompileResult = () => setCompileResult(null);
+  const clearSerialized = () => {
+    setSerialized('');
+    showToast('Cleared output');
+  };
+  const clearCompileResult = () => {
+    setCompileResult(null);
+    showToast('Cleared result');
+  };
 
   const callCompiler = async (path, body) => {
     setBusy(true);
@@ -1881,6 +1992,9 @@ function CanvasFlowInner() {
         result: { error: 'WebSocket is not connected. Use "Live Sim" or "Push Test Telemetry" in Browser Engine mode.' },
       });
       setOutputTab('output');
+      showToast('WebSocket offline — use Live Sim or Push HTTP Batch');
+    } else {
+      showToast(`Sent ${points.length} telemetry points via WS`);
     }
   };
 
@@ -2003,7 +2117,7 @@ function CanvasFlowInner() {
   };
 
   const deleteGraph = async (id) => {
-    if (!window.confirm('Delete this saved graph?')) return;
+    setConfirmDeleteId(null);
     if (String(id).startsWith('local-')) {
       deleteLocalGraph(id);
       if (loadedGraphId === id) setLoadedGraphId(null);
@@ -2019,8 +2133,10 @@ function CanvasFlowInner() {
       if (res.ok && loadedGraphId === id) setLoadedGraphId(null);
       await fetchSavedGraphs();
       await refreshActive();
+      if (res.ok) showToast('Deleted saved graph');
     } catch (error) {
       setCompileResult({ ok: false, status: 0, path: `/api/graphs/saved/${id}`, result: { error: 'Request failed', detail: error.message, apiBase: API_BASE } });
+      showToast('Failed to delete graph');
     } finally {
       setSavedBusy(false);
     }
@@ -2164,6 +2280,7 @@ function CanvasFlowInner() {
           <div className="workspace-mode-switch" role="group" aria-label="Workspace view mode">
             <button
               type="button"
+              aria-pressed={workspaceMode === 'canvas'}
               className={`mode-btn ${workspaceMode === 'canvas' ? 'active' : ''}`}
               onClick={() => setWorkspaceMode('canvas')}
             >
@@ -2171,6 +2288,7 @@ function CanvasFlowInner() {
             </button>
             <button
               type="button"
+              aria-pressed={workspaceMode === 'dashboard'}
               className={`mode-btn ${workspaceMode === 'dashboard' ? 'active' : ''}`}
               onClick={() => setWorkspaceMode('dashboard')}
             >
@@ -2178,6 +2296,7 @@ function CanvasFlowInner() {
             </button>
             <button
               type="button"
+              aria-pressed={workspaceMode === 'split'}
               className={`mode-btn ${workspaceMode === 'split' ? 'active' : ''}`}
               onClick={() => setWorkspaceMode('split')}
             >
@@ -2185,9 +2304,9 @@ function CanvasFlowInner() {
             </button>
           </div>
           <div className="toolbar-group ide-edit-group" role="group" aria-label="Edit actions">
-            <button type="button" onClick={handleUndo} disabled={history.past.length === 0} title="Undo (Ctrl+Z)">↩</button>
-            <button type="button" onClick={handleRedo} disabled={history.future.length === 0} title="Redo (Ctrl+Shift+Z)">↪</button>
-            <button type="button" onClick={handleDuplicate} disabled={!selectedNodeId} title="Duplicate Selected (Ctrl+D)">⧉</button>
+            <button type="button" onClick={handleUndo} disabled={history.past.length === 0} title="Undo (Ctrl+Z)" aria-label="Undo">↩</button>
+            <button type="button" onClick={handleRedo} disabled={history.future.length === 0} title="Redo (Ctrl+Shift+Z)" aria-label="Redo">↪</button>
+            <button type="button" onClick={handleDuplicate} disabled={!selectedNodeId} title="Duplicate Selected (Ctrl+D)" aria-label="Duplicate selected node">⧉</button>
             <button type="button" onClick={() => runAutoLayout('LR')} disabled={nodes.length === 0} title="Auto-Layout DAG (Ctrl+L)">⊞ Layout</button>
           </div>
           <div className="toolbar-group">
@@ -2241,47 +2360,51 @@ function CanvasFlowInner() {
       <nav className="mobile-view-nav" aria-label="Mobile workspace view switcher">
         <button
           type="button"
+          aria-pressed={mobileView === 'library' && workspaceMode !== 'dashboard'}
           className={`mobile-tab-btn ${mobileView === 'library' && workspaceMode !== 'dashboard' ? 'active' : ''}`}
           onClick={() => {
             setMobileView('library');
             if (workspaceMode === 'dashboard') setWorkspaceMode('canvas');
           }}
         >
-          <span className="mobile-tab-icon">📚</span>
-          <span>Node Library</span>
+          <span className="mobile-tab-icon" aria-hidden="true">📚</span>
+          <span>Library</span>
         </button>
         <button
           type="button"
+          aria-pressed={mobileView === 'canvas' && workspaceMode !== 'dashboard'}
           className={`mobile-tab-btn ${mobileView === 'canvas' && workspaceMode !== 'dashboard' ? 'active' : ''}`}
           onClick={() => {
             setMobileView('canvas');
             if (workspaceMode === 'dashboard') setWorkspaceMode('canvas');
           }}
         >
-          <span className="mobile-tab-icon">⚡</span>
-          <span>Rule Canvas</span>
+          <span className="mobile-tab-icon" aria-hidden="true">⚡</span>
+          <span>Canvas</span>
         </button>
         <button
           type="button"
+          aria-pressed={mobileView === 'sidebar' && workspaceMode !== 'dashboard'}
           className={`mobile-tab-btn ${mobileView === 'sidebar' && workspaceMode !== 'dashboard' ? 'active' : ''}`}
           onClick={() => {
             setMobileView('sidebar');
             if (workspaceMode === 'dashboard') setWorkspaceMode('canvas');
           }}
         >
-          <span className="mobile-tab-icon">🔔</span>
-          <span>Output &amp; Alerts</span>
+          <span className="mobile-tab-icon" aria-hidden="true">🔔</span>
+          <span>Inspector</span>
         </button>
         <button
           type="button"
+          aria-pressed={workspaceMode === 'dashboard'}
           className={`mobile-tab-btn ${workspaceMode === 'dashboard' ? 'active' : ''}`}
           onClick={() => {
             setMobileView('dashboard');
             setWorkspaceMode('dashboard');
           }}
         >
-          <span className="mobile-tab-icon">📈</span>
-          <span>Live Charts</span>
+          <span className="mobile-tab-icon" aria-hidden="true">📈</span>
+          <span>Charts</span>
         </button>
       </nav>
 
@@ -2299,6 +2422,7 @@ function CanvasFlowInner() {
             onPushWsTelemetry={sendWsTestTelemetry}
             onClearTelemetry={clearTelemetry}
             onInjectDemoBatch={(batch) => ingestTelemetryBatch(batch, { transport: 'demo-stream' })}
+            onNotify={showToast}
           />
         </main>
       ) : (
@@ -2382,37 +2506,84 @@ function CanvasFlowInner() {
               <input
                 value={graphName}
                 onChange={(e) => setGraphName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') saveGraph();
+                }}
                 placeholder="Graph name"
                 aria-label="Graph name"
               />
-              <button onClick={saveGraph} disabled={savedBusy}>{loadedGraphId ? 'Update' : 'Save'}</button>
+              <button type="button" onClick={saveGraph} disabled={savedBusy}>{loadedGraphId ? 'Update' : 'Save'}</button>
             </div>
-            <button className="saved-refresh" onClick={newGraph} disabled={savedBusy}>New graph</button>
+            {confirmNewGraph ? (
+              <div className="inline-confirm-row" role="group" aria-label="Confirm clearing canvas">
+                <span>Clear canvas?</span>
+                <button type="button" className="danger confirm-yes" onClick={newGraph} disabled={savedBusy}>Clear</button>
+                <button type="button" onClick={() => setConfirmNewGraph(false)}>Cancel</button>
+              </div>
+            ) : (
+              <button type="button" className="saved-refresh" onClick={newGraph} disabled={savedBusy}>New graph</button>
+            )}
             <div className="saved-list">
               {savedGraphs.length === 0
                 ? <div className="palette-help">No saved graphs yet.</div>
                 : savedGraphs.map((item) => {
                   const ruleRunning = activeRules.some((rule) => rule.graphId === String(item._id));
+                  const confirmingDelete = confirmDeleteId === item._id;
                   return (
-                    <div className="saved-item" key={item._id}>
-                      <button className="saved-load" onClick={() => loadGraph(item._id)} title={`Load ${item.name}`}>
-                        {item.name}
-                        {item.localOnly && <span className="offline-tag" style={{ marginLeft: 6 }}>local</span>}
-                      </button>
-                      <button
-                        className={`saved-activate ${ruleRunning ? 'active' : ''}`}
-                        onClick={() => activateSavedGraph(item._id)}
-                        disabled={savedBusy}
-                        title={ruleRunning ? `Re-activate ${item.name}` : `Activate ${item.name}`}
-                      >
-                        ▶
-                      </button>
-                      <button className="saved-delete" onClick={() => deleteGraph(item._id)} title="Delete saved graph">×</button>
+                    <div className={`saved-item ${confirmingDelete ? 'confirming' : ''}`} key={item._id}>
+                      {confirmingDelete ? (
+                        <>
+                          <span className="saved-confirm-label">Delete &ldquo;{item.name}&rdquo;?</span>
+                          <button
+                            type="button"
+                            className="saved-delete danger"
+                            onClick={() => deleteGraph(item._id)}
+                            disabled={savedBusy}
+                            aria-label={`Confirm delete ${item.name}`}
+                          >
+                            Yes
+                          </button>
+                          <button
+                            type="button"
+                            className="saved-cancel"
+                            onClick={() => setConfirmDeleteId(null)}
+                            aria-label="Cancel delete"
+                          >
+                            No
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button type="button" className="saved-load" onClick={() => loadGraph(item._id)} title={`Load ${item.name}`}>
+                            {item.name}
+                            {item.localOnly && <span className="offline-tag" style={{ marginLeft: 6 }}>local</span>}
+                          </button>
+                          <button
+                            type="button"
+                            className={`saved-activate ${ruleRunning ? 'active' : ''}`}
+                            onClick={() => activateSavedGraph(item._id)}
+                            disabled={savedBusy}
+                            title={ruleRunning ? `Re-activate ${item.name}` : `Activate ${item.name}`}
+                            aria-label={ruleRunning ? `Re-activate ${item.name}` : `Activate ${item.name}`}
+                          >
+                            ▶
+                          </button>
+                          <button
+                            type="button"
+                            className="saved-delete"
+                            onClick={() => setConfirmDeleteId(item._id)}
+                            title="Delete saved graph"
+                            aria-label={`Delete ${item.name}`}
+                          >
+                            ×
+                          </button>
+                        </>
+                      )}
                     </div>
                   );
                 })}
             </div>
-            <button className="saved-refresh" onClick={fetchSavedGraphs} disabled={savedBusy}>Refresh list</button>
+            <button type="button" className="saved-refresh" onClick={fetchSavedGraphs} disabled={savedBusy}>Refresh list</button>
           </div>
 
           <div className="palette-help">
@@ -2492,7 +2663,8 @@ function CanvasFlowInner() {
               </span>
               <button
                 type="button"
-                className="flow-hud-toggle"
+                aria-pressed={activityMeta.fxEnabled}
+                className={`flow-hud-toggle ${activityMeta.fxEnabled ? 'active' : ''}`}
                 onClick={() => activityStore?.setFxEnabled(!activityMeta.fxEnabled)}
                 title={activityMeta.fxEnabled ? 'Pause wire glow animations' : 'Enable wire glow animations'}
               >
@@ -2588,16 +2760,19 @@ function CanvasFlowInner() {
 
           <div className="sidebar-section grow">
             <div className="sidebar-header">
-              <div className="tab-row">
-                <button className={`tab ${outputTab === 'output' ? 'active' : ''}`} onClick={() => setOutputTab('output')}>Output</button>
-                <button className={`tab ${outputTab === 'debug' ? 'active' : ''}`} onClick={() => setOutputTab('debug')}>
+              <div className="tab-row" role="tablist" aria-label="Inspector output tabs">
+                <button type="button" role="tab" aria-selected={outputTab === 'output'} className={`tab ${outputTab === 'output' ? 'active' : ''}`} onClick={() => setOutputTab('output')}>Output</button>
+                <button type="button" role="tab" aria-selected={outputTab === 'debug'} className={`tab ${outputTab === 'debug' ? 'active' : ''}`} onClick={() => setOutputTab('debug')}>
                   Debug{debugTrace?.steps?.length ? ` (${debugTrace.steps.length})` : ''}
                 </button>
-                <button className={`tab ${outputTab === 'alerts' ? 'active' : ''}`} onClick={() => setOutputTab('alerts')}>
+                <button type="button" role="tab" aria-selected={outputTab === 'alerts'} className={`tab ${outputTab === 'alerts' ? 'active' : ''}`} onClick={() => setOutputTab('alerts')}>
                   Alerts{allAlerts.length ? ` (${allAlerts.length})` : ''}
                 </button>
-                <button className={`tab ${outputTab === 'telemetry' ? 'active' : ''}`} onClick={() => setOutputTab('telemetry')}>Live Data</button>
+                <button type="button" role="tab" aria-selected={outputTab === 'telemetry'} className={`tab ${outputTab === 'telemetry' ? 'active' : ''}`} onClick={() => setOutputTab('telemetry')}>Live Data</button>
                 <button
+                  type="button"
+                  role="tab"
+                  aria-selected={outputTab === 'integrations'}
                   className={`tab ${outputTab === 'integrations' ? 'active' : ''}`}
                   onClick={() => {
                     setOutputTab('integrations');
@@ -2608,9 +2783,9 @@ function CanvasFlowInner() {
                 </button>
               </div>
               <div className="header-actions">
-                {outputTab === 'alerts' && allAlerts.length > 0 && <button onClick={clearAllAlerts}>Clear</button>}
-                {outputTab === 'output' && compileResult && <button onClick={clearCompileResult}>Clear Result</button>}
-                {outputTab === 'output' && serialized && !compileResult && <button onClick={clearSerialized}>Clear</button>}
+                {outputTab === 'alerts' && allAlerts.length > 0 && <button type="button" onClick={clearAllAlerts}>Clear</button>}
+                {outputTab === 'output' && compileResult && <button type="button" onClick={clearCompileResult}>Clear Result</button>}
+                {outputTab === 'output' && serialized && !compileResult && <button type="button" onClick={clearSerialized}>Clear</button>}
               </div>
             </div>
             <div className="tab-body">
@@ -2674,6 +2849,7 @@ function CanvasFlowInner() {
               onPushWsTelemetry={sendWsTestTelemetry}
               onClearTelemetry={clearTelemetry}
               onInjectDemoBatch={(batch) => ingestTelemetryBatch(batch, { transport: 'demo-stream' })}
+              onNotify={showToast}
             />
           </div>
         )}

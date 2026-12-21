@@ -584,14 +584,52 @@
 
 @media (max-width: 960px) {
   .ide-sim-bar {
-    padding: 0.4rem 0.55rem;
+    padding: 0.42rem 0.55rem;
     gap: 0.4rem;
+  }
+  .ide-sim-left {
+    width: 100%;
+    justify-content: flex-start;
   }
   .ide-sim-controls {
     width: 100%;
-    justify-content: space-between;
+    justify-content: flex-start;
+    gap: 0.4rem 0.55rem;
+  }
+  .ide-sim-toggle,
+  .ide-sim-pulse {
+    min-height: 34px;
   }
   .ide-palette-backdrop {
-    padding-top: 4vh;
+    padding: 4vh 0.65rem 1rem;
+  }
+  .ide-palette-modal {
+    max-height: 82vh;
+  }
+  .ide-palette-footer {
+    flex-wrap: wrap;
+    gap: 0.5rem 0.8rem;
+  }
+  .ide-debug-controls button {
+    min-height: 36px;
+    min-width: 36px;
+  }
+}
+
+@media (max-width: 480px) {
+  .ide-sim-controls label {
+    flex: 1 1 42%;
+    justify-content: space-between;
+  }
+  .ide-sim-controls select {
+    min-width: 72px;
+  }
+  .ide-sim-num input {
+    width: 58px;
+  }
+  .ide-toast {
+    width: calc(100vw - 24px);
+    text-align: center;
+    border-radius: 10px;
   }
 }

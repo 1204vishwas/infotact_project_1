@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useAuth } from '../hooks/useAuth';
 
 export default function LoginPage() {
@@ -8,6 +8,7 @@ export default function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [showHelp, setShowHelp] = useState(false);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
 
@@ -16,8 +17,18 @@ export default function LoginPage() {
   const [socialCustomEmail, setSocialCustomEmail] = useState('');
   const [socialCustomName, setSocialCustomName] = useState('');
 
+  useEffect(() => {
+    if (!socialModal) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setSocialModal(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [socialModal]);
+
   const switchMode = (nextMode) => {
     setMode(nextMode);
+    setShowHelp(false);
     setError(null);
   };
 
@@ -223,12 +234,44 @@ export default function LoginPage() {
                 <button
                   type="button"
                   className="inline-reset-btn"
-                  onClick={() => alert('Enter your email and click Quick Demo or sign in with Google/Facebook!')}
+                  aria-expanded={showHelp}
+                  onClick={() => setShowHelp((prev) => !prev)}
                 >
-                  Need help?
+                  {showHelp ? 'Hide help' : 'Need help?'}
                 </button>
               )}
             </div>
+            {mode === 'login' && showHelp && (
+              <div className="auth-help-box" role="region" aria-label="Sign-in help options">
+                <p>No password needed to explore! Pick an instant option below:</p>
+                <div className="auth-help-actions">
+                  <button
+                    type="button"
+                    className="auth-help-btn"
+                    onClick={handleQuickDemo}
+                    disabled={busy}
+                  >
+                    Try Demo Operator
+                  </button>
+                  <button
+                    type="button"
+                    className="auth-help-btn"
+                    onClick={guestLogin}
+                    disabled={busy}
+                  >
+                    Guest Canvas
+                  </button>
+                  <button
+                    type="button"
+                    className="auth-help-btn"
+                    onClick={() => openSocialPrompt('google')}
+                    disabled={busy}
+                  >
+                    Google Sign-In
+                  </button>
+                </div>
+              </div>
+            )}
             <div className="password-input-wrap">
               <input
                 type={showPassword ? 'text' : 'password'}
@@ -242,6 +285,7 @@ export default function LoginPage() {
               <button
                 type="button"
                 className="password-toggle-btn"
+                aria-pressed={showPassword}
                 onClick={() => setShowPassword((prev) => !prev)}
                 title={showPassword ? 'Hide password' : 'Show password'}
                 aria-label={showPassword ? 'Hide password' : 'Show password'}
@@ -314,7 +358,13 @@ export default function LoginPage() {
 
       {/* Interactive Social Login Modal */}
       {socialModal && (
-        <div className="social-modal-overlay" onClick={() => setSocialModal(null)}>
+        <div
+          className="social-modal-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="social-modal-title"
+          onClick={() => setSocialModal(null)}
+        >
           <div className="social-modal-dialog" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <div className="modal-title-row">
@@ -330,7 +380,7 @@ export default function LoginPage() {
                     <path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z" />
                   </svg>
                 )}
-                <h3>Sign in with {socialModal === 'google' ? 'Google' : 'Facebook'}</h3>
+                <h3 id="social-modal-title">Sign in with {socialModal === 'google' ? 'Google' : 'Facebook'}</h3>
               </div>
               <button
                 type="button"
