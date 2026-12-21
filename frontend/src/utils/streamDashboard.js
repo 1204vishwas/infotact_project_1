@@ -5,14 +5,14 @@
  */
 
 export const SERIES_PALETTE = [
-  '#38bdf8', // sky
-  '#a855f7', // violet
-  '#34d399', // emerald
-  '#f59e0b', // amber
-  '#f43f5e', // rose
-  '#22d3ee', // cyan
-  '#818cf8', // indigo
-  '#fb7185', // pink
+  '#0f766e', // teal
+  '#1d4ed8', // cobalt
+  '#c94a18', // vermilion
+  '#a16207', // ochre
+  '#b91c1c', // crimson
+  '#6d28d9', // plum
+  '#15803d', // pine
+  '#475569', // slate
 ];
 
 /**
@@ -262,7 +262,7 @@ export function extractGraphThresholds(nodes = []) {
         label: data.label || `Threshold (${data.operator || '>'} ${value})`,
         value,
         operator: data.operator || '>',
-        color: '#f43f5e',
+        color: '#b91c1c',
       });
     }
 
@@ -274,7 +274,7 @@ export function extractGraphThresholds(nodes = []) {
           label: `${data.label || 'Threshold'} Upper (${upper})`,
           value: upper,
           operator: data.operator,
-          color: '#f59e0b',
+          color: '#a16207',
         });
       }
     }
