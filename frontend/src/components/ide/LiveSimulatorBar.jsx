@@ -17,6 +17,7 @@ export function LiveSimulatorBar({
       <div className="ide-sim-left">
         <button
           type="button"
+          aria-pressed={running}
           className={`ide-sim-toggle ${running ? 'active' : ''}`}
           onClick={onToggle}
           title={running ? 'Stop continuous browser simulation' : 'Start continuous browser simulation (no backend needed)'}

@@ -32,6 +32,7 @@ export function LiveDashboardPanel({
   onPushWsTelemetry,
   onClearTelemetry,
   onInjectDemoBatch,
+  onNotify,
 }) {
   const [buffer, setBuffer] = useState(() => appendRollingPoints([], telemetrySeries, MAX_BUFFER_POINTS));
   const [liveAlerts, setLiveAlerts] = useState(() => alerts);
@@ -159,8 +160,10 @@ export function LiveDashboardPanel({
         setLiveAlerts((prev) => [...pendingAlerts, ...prev].slice(0, 80));
       }
       setPaused(false);
+      onNotify?.(pendingPts.length > 0 ? `Resumed stream (+${pendingPts.length} queued)` : 'Stream resumed');
     } else {
       setPaused(true);
+      onNotify?.('Stream paused — incoming frames buffered');
     }
   };
 
@@ -170,6 +173,7 @@ export function LiveDashboardPanel({
     setQueuedCount(0);
     setBuffer([]);
     onClearTelemetry?.();
+    onNotify?.('Dashboard telemetry cleared');
   };
 
   const seriesDescriptors = useMemo(() => extractSeriesDescriptors(buffer), [buffer]);
@@ -248,14 +252,23 @@ export function LiveDashboardPanel({
         <div className="dashboard-actions">
           <button
             type="button"
+            aria-pressed={demoStreaming}
             className={demoStreaming ? 'primary' : ''}
-            onClick={() => setDemoStreaming((v) => !v)}
+            onClick={() => {
+              setDemoStreaming((v) => {
+                const next = !v;
+                onNotify?.(next ? 'Demo stream started' : 'Demo stream stopped');
+                return next;
+              });
+            }}
             title="Generate continuous synthetic telemetry into the dashboard stream"
           >
             {demoStreaming ? 'Stop Demo Stream' : 'Start Demo Stream'}
           </button>
           <button
             type="button"
+            aria-pressed={paused}
+            className={paused ? 'active-warn' : ''}
             onClick={togglePause}
             title={paused ? 'Resume live chart updates and flush queued frames' : 'Freeze charts while buffering incoming WebSocket frames'}
           >
@@ -375,12 +388,12 @@ export function LiveDashboardPanel({
               </p>
             </div>
             <div className="chart-badges">
-              <span className="chart-legend-chip"><span className="dot" style={{ background: '#38bdf8' }} />Value</span>
+              <span className="chart-legend-chip"><span className="dot" style={{ background: '#0f766e' }} />Value</span>
               {movingAvgWindow > 1 && (
-                <span className="chart-legend-chip"><span className="dot" style={{ background: '#a855f7' }} />Moving Avg</span>
+                <span className="chart-legend-chip"><span className="dot" style={{ background: '#1d4ed8' }} />Moving Avg</span>
               )}
               {thresholds.length > 0 && (
-                <span className="chart-legend-chip"><span className="dot" style={{ background: '#f43f5e' }} />Threshold</span>
+                <span className="chart-legend-chip"><span className="dot" style={{ background: '#b91c1c' }} />Threshold</span>
               )}
             </div>
           </div>
@@ -415,9 +428,9 @@ export function LiveDashboardPanel({
               <p>Rolling 30s severity buckets from WebSocket alerts</p>
             </div>
             <div className="chart-badges">
-              <span className="chart-legend-chip"><span className="dot" style={{ background: '#f43f5e' }} />Critical</span>
-              <span className="chart-legend-chip"><span className="dot" style={{ background: '#f59e0b' }} />Warn</span>
-              <span className="chart-legend-chip"><span className="dot" style={{ background: '#38bdf8' }} />Info</span>
+              <span className="chart-legend-chip"><span className="dot" style={{ background: '#b91c1c' }} />Critical</span>
+              <span className="chart-legend-chip"><span className="dot" style={{ background: '#a16207' }} />Warn</span>
+              <span className="chart-legend-chip"><span className="dot" style={{ background: '#1d4ed8' }} />Info</span>
             </div>
           </div>
           <AlertFrequencyBarChart buckets={alertBuckets} height={220} />

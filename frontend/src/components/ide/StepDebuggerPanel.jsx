@@ -60,11 +60,13 @@ export function StepDebuggerPanel({
           onClick={() => onStepChange(Math.max(0, stepIndex - 1))}
           disabled={stepIndex <= 0}
           title="Previous step"
+          aria-label="Previous step"
         >
           ⏮
         </button>
         <button
           type="button"
+          aria-pressed={playing}
           className={playing ? 'danger' : 'primary'}
           onClick={() => {
             if (!playing && stepIndex >= maxIdx) onStepChange(0);
@@ -79,10 +81,11 @@ export function StepDebuggerPanel({
           onClick={() => onStepChange(Math.min(maxIdx, stepIndex + 1))}
           disabled={stepIndex >= maxIdx}
           title="Next step"
+          aria-label="Next step"
         >
           ⏭
         </button>
-        <button type="button" onClick={onReset} title="Clear trace & highlights">
+        <button type="button" onClick={onReset} title="Clear trace & highlights" aria-label="Reset debug trace">
           ↺
         </button>
         <span className="ide-debug-counter">

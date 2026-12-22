@@ -13,12 +13,12 @@ function formatNodeValue(value, unit) {
 function getKindConfig(kind) {
   switch (kind) {
     case 'simulator':
-      return { label: 'Simulator', icon: '⚡', color: '#38bdf8', badgeClass: 'badge-simulator', desc: 'Synthetic generator' };
+      return { label: 'Simulator', icon: '⚡', color: '#0f766e', badgeClass: 'badge-simulator', desc: 'Synthetic generator' };
     case 'gateway':
-      return { label: 'IoT Gateway', icon: '🌐', color: '#60a5fa', badgeClass: 'badge-gateway', desc: 'Edge aggregator' };
+      return { label: 'IoT Gateway', icon: '🌐', color: '#1d4ed8', badgeClass: 'badge-gateway', desc: 'Edge aggregator' };
     case 'sensor':
     default:
-      return { label: 'Sensor Device', icon: '📡', color: '#0ea5e9', badgeClass: 'badge-sensor', desc: 'Telemetry stream' };
+      return { label: 'Sensor Device', icon: '📡', color: '#0f766e', badgeClass: 'badge-sensor', desc: 'Telemetry stream' };
   }
 }
 

@@ -14,8 +14,8 @@ export function SvgStreamAreaChart({
   showMovingAvg = true,
   height = 240,
   compact = false,
-  accentColor = '#38bdf8',
-  movingAvgColor = '#a855f7',
+  accentColor = '#0f766e',
+  movingAvgColor = '#1d4ed8',
   emptyText = 'Waiting for WebSocket telemetry stream…',
 }) {
   const containerRef = useRef(null);
@@ -165,14 +165,14 @@ export function SvgStreamAreaChart({
                   y1={tick.y}
                   x2={width - margin.right}
                   y2={tick.y}
-                  stroke="#1f2c47"
+                  stroke="#d6cfc0"
                   strokeDasharray="3 3"
                 />
                 <text
                   x={margin.left - 6}
                   y={tick.y + 3}
                   textAnchor="end"
-                  fill="#8395b8"
+                  fill="#625d52"
                   fontSize="10"
                 >
                   {tick.value.toFixed(1)}
@@ -190,7 +190,7 @@ export function SvgStreamAreaChart({
                   x={pt.x}
                   y={height - 6}
                   textAnchor={idx === 0 ? 'start' : idx === chartGeometry.points.length - 1 ? 'end' : 'middle'}
-                  fill="#8395b8"
+                  fill="#625d52"
                   fontSize="10"
                 >
                   {pt.timeLabel}
@@ -256,7 +256,7 @@ export function SvgStreamAreaChart({
               return (
                 <g>
                   <circle cx={last.x} cy={last.y} r="5" fill={accentColor} fillOpacity="0.25" />
-                  <circle cx={last.x} cy={last.y} r="3" fill={accentColor} stroke="#0b1020" strokeWidth="1.2" />
+                  <circle cx={last.x} cy={last.y} r="3" fill={accentColor} stroke="#fcfbf7" strokeWidth="1.2" />
                 </g>
               );
             })()}
@@ -269,7 +269,7 @@ export function SvgStreamAreaChart({
                   y1={margin.top}
                   x2={activePoint.x}
                   y2={margin.top + plotHeight}
-                  stroke="#64748b"
+                  stroke="#1e1d19"
                   strokeDasharray="2 2"
                 />
                 <circle
