@@ -2,9 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 const MARGIN = { top: 14, right: 16, bottom: 26, left: 36 };
 const SEVERITY_COLORS = {
-  critical: '#b91c1c',
-  warning: '#a16207',
-  info: '#1d4ed8',
+  critical: '#f43f5e',
+  warning: '#f59e0b',
+  info: '#38bdf8',
 };
 
 /**
@@ -97,10 +97,10 @@ export function AlertFrequencyBarChart({
                     y1={y}
                     x2={width - MARGIN.right}
                     y2={y}
-                    stroke="#d6cfc0"
+                    stroke="#1f2c47"
                     strokeDasharray="3 3"
                   />
-                  <text x={MARGIN.left - 6} y={y + 3} textAnchor="end" fill="#625d52" fontSize="10">
+                  <text x={MARGIN.left - 6} y={y + 3} textAnchor="end" fill="#8395b8" fontSize="10">
                     {tick}
                   </text>
                 </g>
@@ -118,7 +118,7 @@ export function AlertFrequencyBarChart({
                   y={MARGIN.top}
                   width={bar.barW + 8}
                   height={geometry.plotH}
-                  fill={hoverIdx === idx ? 'rgba(201, 74, 24, 0.09)' : 'transparent'}
+                  fill={hoverIdx === idx ? 'rgba(56, 189, 248, 0.08)' : 'transparent'}
                   rx="3"
                 />
                 {bar.segments.map((seg) => (
@@ -137,7 +137,7 @@ export function AlertFrequencyBarChart({
                     x={bar.x + bar.barW / 2}
                     y={height - 6}
                     textAnchor="middle"
-                    fill="#625d52"
+                    fill="#8395b8"
                     fontSize="10"
                   >
                     {bar.label}

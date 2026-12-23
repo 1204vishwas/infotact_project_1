@@ -2624,17 +2624,17 @@ function CanvasFlowInner() {
             nodeTypes={nodeTypes}
             edgeTypes={edgeTypes}
             connectionLineType="smoothstep"
-            connectionLineStyle={{ stroke: '#c94a18', strokeWidth: 2.5, strokeDasharray: '6 4' }}
+            connectionLineStyle={{ stroke: '#38bdf8', strokeWidth: 2.5, strokeDasharray: '6 4' }}
             deleteKeyCode={['Backspace', 'Delete']}
             fitView
           >
-            <Background color="#cfc7b7" gap={18} size={1.2} />
+            <Background gap={18} size={1} />
             <MiniMap
               nodeColor={(node) => {
-                if (node.type === 'dataSource' || node.type === 'source') return '#0f766e';
-                if (node.type === 'mathOperation' || node.type === 'filter') return '#1d4ed8';
-                if (node.type === 'actionTrigger' || node.type === 'action') return '#c2410c';
-                return '#8d8677';
+                if (node.type === 'dataSource' || node.type === 'source') return '#3b82f6';
+                if (node.type === 'mathOperation' || node.type === 'filter') return '#8b5cf6';
+                if (node.type === 'actionTrigger' || node.type === 'action') return '#10b981';
+                return '#475569';
               }}
               nodeStrokeWidth={2}
               pannable

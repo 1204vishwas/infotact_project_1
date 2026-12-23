@@ -89,7 +89,7 @@ export function CanvasMultiStreamChart({
       const yFor = (val) => MARGIN.top + plotH - ((val - bounds.yMin) / ySpan) * plotH;
 
       // Grid lines + Y ticks
-      ctx.font = '10px "IBM Plex Mono", ui-monospace, monospace';
+      ctx.font = '10px Inter, system-ui, sans-serif';
       ctx.textAlign = 'right';
       ctx.textBaseline = 'middle';
       const ticks = 4;
@@ -98,7 +98,7 @@ export function CanvasMultiStreamChart({
         const val = bounds.yMin + (ySpan * i) / ticks;
         const y = yFor(val);
         ctx.save();
-        ctx.strokeStyle = '#d6cfc0';
+        ctx.strokeStyle = '#1f2c47';
         ctx.setLineDash([3, 3]);
         ctx.beginPath();
         ctx.moveTo(MARGIN.left, y);
@@ -106,7 +106,7 @@ export function CanvasMultiStreamChart({
         ctx.stroke();
         ctx.restore();
 
-        ctx.fillStyle = '#625d52';
+        ctx.fillStyle = '#8395b8';
         ctx.fillText(val.toFixed(1), MARGIN.left - 6, y);
       }
 
@@ -117,7 +117,7 @@ export function CanvasMultiStreamChart({
         const ts = bounds.xMin + xSpan * ratio;
         const x = MARGIN.left + plotW * ratio;
         ctx.textAlign = idx === 0 ? 'left' : idx === 2 ? 'right' : 'center';
-        ctx.fillStyle = '#625d52';
+        ctx.fillStyle = '#8395b8';
         ctx.fillText(formatAxisTime(ts), x, height - MARGIN.bottom + 8);
       });
 
@@ -126,7 +126,7 @@ export function CanvasMultiStreamChart({
         const y = yFor(th.value);
         if (y < MARGIN.top || y > MARGIN.top + plotH) continue;
         ctx.save();
-        ctx.strokeStyle = th.color || '#b91c1c';
+        ctx.strokeStyle = th.color || '#f43f5e';
         ctx.lineWidth = 1.2;
         ctx.setLineDash([5, 4]);
         ctx.beginPath();
@@ -185,7 +185,7 @@ export function CanvasMultiStreamChart({
       if (hoverInfo) {
         const hx = Math.min(width - MARGIN.right, Math.max(MARGIN.left, hoverInfo.x));
         ctx.save();
-        ctx.strokeStyle = '#1e1d19';
+        ctx.strokeStyle = '#64748b';
         ctx.setLineDash([2, 2]);
         ctx.beginPath();
         ctx.moveTo(hx, MARGIN.top);
@@ -248,7 +248,7 @@ export function CanvasMultiStreamChart({
                 onClick={() => onToggleSeries?.(s.key)}
                 title={hidden ? `Show ${s.label}` : `Hide ${s.label}`}
               >
-                <span className="dot" style={{ background: hidden ? '#a8a092' : s.color }} />
+                <span className="dot" style={{ background: hidden ? '#475569' : s.color }} />
                 <span>{s.label}</span>
                 <strong>{Number(s.latestValue).toFixed(1)}{s.unit ? ` ${s.unit}` : ''}</strong>
               </button>

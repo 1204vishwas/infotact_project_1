@@ -388,12 +388,12 @@ export function LiveDashboardPanel({
               </p>
             </div>
             <div className="chart-badges">
-              <span className="chart-legend-chip"><span className="dot" style={{ background: '#0f766e' }} />Value</span>
+              <span className="chart-legend-chip"><span className="dot" style={{ background: '#38bdf8' }} />Value</span>
               {movingAvgWindow > 1 && (
-                <span className="chart-legend-chip"><span className="dot" style={{ background: '#1d4ed8' }} />Moving Avg</span>
+                <span className="chart-legend-chip"><span className="dot" style={{ background: '#a855f7' }} />Moving Avg</span>
               )}
               {thresholds.length > 0 && (
-                <span className="chart-legend-chip"><span className="dot" style={{ background: '#b91c1c' }} />Threshold</span>
+                <span className="chart-legend-chip"><span className="dot" style={{ background: '#f43f5e' }} />Threshold</span>
               )}
             </div>
           </div>
@@ -428,9 +428,9 @@ export function LiveDashboardPanel({
               <p>Rolling 30s severity buckets from WebSocket alerts</p>
             </div>
             <div className="chart-badges">
-              <span className="chart-legend-chip"><span className="dot" style={{ background: '#b91c1c' }} />Critical</span>
-              <span className="chart-legend-chip"><span className="dot" style={{ background: '#a16207' }} />Warn</span>
-              <span className="chart-legend-chip"><span className="dot" style={{ background: '#1d4ed8' }} />Info</span>
+              <span className="chart-legend-chip"><span className="dot" style={{ background: '#f43f5e' }} />Critical</span>
+              <span className="chart-legend-chip"><span className="dot" style={{ background: '#f59e0b' }} />Warn</span>
+              <span className="chart-legend-chip"><span className="dot" style={{ background: '#38bdf8' }} />Info</span>
             </div>
           </div>
           <AlertFrequencyBarChart buckets={alertBuckets} height={220} />
